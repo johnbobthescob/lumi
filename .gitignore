@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.spec
+*.log
+.env*
+*.local
+*.png
+*.ico
+.claude/
+*.zip
