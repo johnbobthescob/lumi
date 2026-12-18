@@ -37,7 +37,7 @@ from .devlane import DevLane
 from .fast import downscale
 from .lanes import PRIMARY
 from .navigation import checked_url
-from .pilot import Changed, submitting
+from .pilot import PASSWORD_NAV_KEYS, Changed, nav_only, submitting, submitting_combo
 from .private import check_path
 from .providers import check
 from .workspace import View, Window, visibly_different
@@ -56,6 +56,7 @@ NOTE = (
 
 _PASSWORD_AC = re.compile(r"\b(?:current-|new-)?password\b", re.IGNORECASE)
 _BROWSER_COMMANDS = frozenset({"ctrl+t", "ctrl+w", "alt+left", "alt+right", "f5", "ctrl+r", "ctrl+l"})
+_FOCUS_SHIFT_KEYS = frozenset({"tab", "shift+tab", "escape", "alt+d", "ctrl+l", "f4", "f6"})
 _ACTIVE_ELEMENT_JS = (
     r"(() => {"
     r" let doc = document, el = doc.activeElement, depth = 0, dlg = false;"
@@ -807,12 +808,16 @@ class BrowserDesk:
             if label != expected:
                 raise Changed("The target changed before clicking. Look again.")
 
+    def _check_password(self, act, info):
+        if act.verb == "type" or (act.verb in ("key", "keys") and not nav_only(act)):
+            if getattr(self, "target", None) in self.password_tabs or (info and info["password"]):
+                if info and info["password"]:
+                    self.password_tabs.add(getattr(self, "target", None))
+                raise RuntimeError("That's a password field. The user must type it themselves.")
+
     def _verify_focus(self, act, expected, pending):
         info = self._active_element()
-        if act.verb == "type" and (getattr(self, "target", None) in self.password_tabs or (info and info["password"])):
-            if info and info["password"]:
-                self.password_tabs.add(getattr(self, "target", None))
-            raise RuntimeError("That's a password field. The user must type it themselves.")
+        self._check_password(act, info)
         cur = self._focus_sig(info)
         if pending is not None:
             if cur != pending:
@@ -836,15 +841,14 @@ class BrowserDesk:
             if self.target in self.password_tabs:
                 raise RuntimeError("That's a password field. The user must type it themselves.")
             info = self._active_element()
-            if info and info["password"]:
-                self.password_tabs.add(self.target)
-                raise RuntimeError("That's a password field. The user must type it themselves.")
+            self._check_password(act, info)
             self._pending = (act, self._focus_sig(info))
             return self._focus_label(info, submit=submitting(act))
         if act.verb in ("key", "keys"):
             if act.verb == "key" and act.text in _BROWSER_COMMANDS:
                 return ""
             info = self._active_element()
+            self._check_password(act, info)
             self._pending = (act, self._focus_sig(info))
             return self._focus_label(info, submit=submitting(act))
         if act.point:
@@ -885,11 +889,16 @@ class BrowserDesk:
                 focus_sig = self._verify_focus(act, expected, pending)
             for i, combo in enumerate(combos):
                 check(stop)
-                if (
-                    i > 0 and combo in ("enter", "ctrl+enter") and focus_sig is not None
-                    and self._focus_sig(self._active_element()) != focus_sig
+                if i > 0 and focus_sig is not None and (
+                    submitting_combo(combo)
+                    or (combo not in PASSWORD_NAV_KEYS and any(c in _FOCUS_SHIFT_KEYS for c in combos[:i]))
                 ):
-                    raise Changed("Focus moved before submitting. Look again.")
+                    cur_info = self._active_element()
+                    if cur_info["password"] and combo not in PASSWORD_NAV_KEYS:
+                        self.password_tabs.add(getattr(self, "target", None))
+                        raise RuntimeError("That's a password field. The user must type it themselves.")
+                    if submitting_combo(combo) and self._focus_sig(cur_info) != focus_sig:
+                        raise Changed("Focus moved before submitting. Look again.")
                 self.press(combo)
                 if act.verb == "keys" and act.number and i < len(combos) - 1:
                     stop.wait(act.number / 1000)

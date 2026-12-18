@@ -363,3 +363,69 @@ def test_browser_enter_on_pay_now_needs_review_while_search_typing_is_free(desk,
     monkeypatch.setattr(desk, "press", shift_on_tab)
     with pytest.raises(Changed):
         desk.execute(view, seq, label, stop)
+
+
+def test_h1_browser_password_keys_refused_and_nav_allowed(desk, monkeypatch):
+    # Password field refuses keys/key/ctrl+v/shift+insert/enter while allowing navigation keys.
+    desk.browser.focused.update({"tag": "input", "type": "password", "label": "Password"})
+    for body in (
+        {"do": "keys", "seq": ["h", "u", "n", "t", "e", "r", "2"]},
+        {"do": "key", "keys": "a"},
+        {"do": "key", "keys": "ctrl+v"},
+        {"do": "key", "keys": "shift+insert"},
+        {"do": "key", "keys": "enter"},
+    ):
+        with pytest.raises(RuntimeError, match="password"):
+            act_on(desk, body)
+    assert not any(c[0] == "Input.dispatchKeyEvent" for c in desk.browser.calls)
+
+    act_on(desk, {"do": "key", "keys": "tab"})
+    assert any(c[0] == "Input.dispatchKeyEvent" and c[1]["key"] == "Tab" for c in desk.browser.calls)
+
+    # Mid-sequence tab onto a password field refuses subsequent printable keys.
+    desk.password_tabs.clear()
+    desk.browser.focused.update({"tag": "input", "type": "text", "label": "Email", "password": False})
+    stop = threading.Event()
+    view = desk.observe(stop)
+    seq = parse_line({"do": "keys", "seq": ["tab", "h", "i"]}, view.image.size)
+    label = desk.identify(view, seq, stop)
+    sent = []
+
+    def shift_to_pw(combo):
+        sent.append(combo)
+        if combo == "tab":
+            desk.browser.focused.update({"tag": "input", "type": "password", "label": "Password", "password": True})
+
+    monkeypatch.setattr(desk, "press", shift_to_pw)
+    with pytest.raises(RuntimeError, match="password"):
+        desk.execute(view, seq, label, stop)
+    assert sent == ["tab"]
+
+
+def test_h2_browser_space_shift_enter_and_mid_sequence_recheck(desk, monkeypatch):
+    from lumi.pilot import Changed, review_reason
+
+    # Space and shift+enter on "Pay now" require review in Standard mode.
+    desk.browser.focused.update({"tag": "button", "type": "", "label": "Pay now", "password": False})
+    stop = threading.Event()
+    view = desk.observe(stop)
+    for body in ({"do": "key", "keys": "space"}, {"do": "key", "keys": "shift+enter"}, {"do": "keys", "seq": ["tab", "space"]}):
+        act = parse_line(body, view.image.size)
+        label = desk.identify(view, act, stop)
+        assert review_reason(act, label)
+
+    # keys ["tab", "space"] shifting onto "Pay now" is refused before sending space.
+    desk.browser.focused.update({"tag": "input", "type": "search", "label": "Search", "form": "", "password": False})
+    seq = parse_line({"do": "keys", "seq": ["tab", "space"]}, view.image.size)
+    label = desk.identify(view, seq, stop)
+    sent = []
+
+    def shift_on_tab(combo):
+        sent.append(combo)
+        if combo == "tab":
+            desk.browser.focused.update({"tag": "button", "type": "", "label": "Pay now"})
+
+    monkeypatch.setattr(desk, "press", shift_on_tab)
+    with pytest.raises(Changed):
+        desk.execute(view, seq, label, stop)
+    assert sent == ["tab"]
