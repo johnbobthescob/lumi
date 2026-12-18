@@ -7,7 +7,8 @@ import uuid
 import webbrowser
 from ctypes import wintypes as wt
 
-from PySide6.QtCore import QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -20,18 +21,24 @@ from PySide6.QtWidgets import (
 )
 
 from . import desktop as win
+from . import launcher, talk, update
 from .apps import APPS
 from .apps import launch as open_app
 from .art import INK, MINT, Sky, icon, logo
+from .browser import BrowserWindows
 from .catalog import models
 from .drive import Drive
+from .ghost import Ghost, GhostBridge
+from .ink import Ink, InkBridge
+from .lanes import COLORS, Lanes
+from .listen import warm as warm_speech
 from .live import Live
 from .overlay import Border, Pill, preferences
 from .plan import BACKGROUND, DRIVE, GUIDE, LIMIT, LOCAL_HELP, local_request
 from .providers import CLIENTS, CODEX, HIDDEN, LOCAL, Stopped, account, login
 from .session import Session
 from .shortcuts import Interrupt
-from .voice import DIRECT, WINDOWS, WISPR
+from .voice import DIRECT, LIVE, WINDOWS, WISPR
 from .widgets import (
     STYLE,
     Compose,
@@ -44,13 +51,15 @@ from .widgets import (
     label,
     preview,
 )
-from .wispr import FLOW
+from .wispr import FLOW, PAUSE, apply_pause
 
 
 class Window(Drive, Live, QWidget):
     drive_status = Signal(object, str, str)
     drive_review = Signal(object, object)
     steer_request = Signal(object, object, object)
+    setting_request = Signal(object, object, object)
+    update_found = Signal(str, str)
     voice_state = Signal(object, str)
     heard = Signal(object, object, object)
     buffered = Signal(object, object, object)
@@ -66,18 +75,33 @@ class Window(Drive, Live, QWidget):
         self.setFixedSize(492, 568)
         self.settings = QSettings("Windfall", "Windows")
         migrate_settings(self.settings)
+        if not self.settings.contains("voice"):
+            # Fresh installs: Wispr Flow when it's installed (far more accurate), else on-device.
+            flow = os.path.join(os.environ.get("LOCALAPPDATA", ""), "WisprFlow", "Wispr Flow.exe")
+            self.settings.setValue("voice", FLOW if os.path.exists(flow) else LIVE)
+        apply_pause(self.settings.value("pause", "Normal · 0.6 s"))
+        if self.settings.value("voice") == LIVE:
+            warm_speech(PAUSE[0])
+        if self.settings.value("speak", talk.HIGHER) in talk.VOICES:
+            talk.prepare()  # fetches the voice once (85 MB) if it's missing
+            talk.warm()
         if not self.settings.contains("handsfreeVersion"):
             if self.settings.value("voice") == WISPR:
                 self.settings.setValue("voice", FLOW)
             self.settings.setValue("handsfreeVersion", 1)
-        self.driving = None
+        self.lanes = Lanes()
+        self.browser_windows = BrowserWindows()
+        self.chats = {}
+        self.previous = {}
         self.review_dialog = None
+        self.reviews = []
         self.pill_style = None
         self.steering = None
         self.next_voice = None
         self.drive_status.connect(self.show_progress)
         self.drive_review.connect(self.review_step)
         self.steer_request.connect(self.redirect_drive)
+        self.setting_request.connect(self.apply_setting)
         self.listening = None
         self.flow_turn = None
         self.flow_retries = 0
@@ -94,7 +118,6 @@ class Window(Drive, Live, QWidget):
         self.catalog = []
         self.loading_models = True
         self.closing = False
-        self.chat = None
         self.model_list.connect(self.set_catalog)
         self.practice_hwnd = None
         self.mode = GUIDE
@@ -110,6 +133,10 @@ class Window(Drive, Live, QWidget):
         self.live = False
         self.pill = Pill(self)
         self.border = Border()
+        self.ink = Ink()
+        self.ink_bridge = InkBridge(self.ink)
+        self.ghosts = {name: Ghost() for name in COLORS}
+        self.pointers = {name: GhostBridge(ghost, COLORS[name]) for name, ghost in self.ghosts.items()}
         self.voice_state.connect(self.dictated)
         self.buffered.connect(self.buffer_ready)
         self.acted.connect(self.after_input)
@@ -131,14 +158,20 @@ class Window(Drive, Live, QWidget):
         menu.addAction("Show Windfall", self.to_launcher)
         menu.addAction("Start or stop session", lambda: self.activate())
         menu.addAction("Quit", self.close)
+        self.tray_menu = menu
         self.tray.setContextMenu(menu)
+        self.update_found.connect(self.offer_update)
+        self.offered = ""
+        self.update_timer = QTimer(self)
+        self.update_timer.timeout.connect(self.check_updates)
+        self.update_timer.start(6 * 3600 * 1000)
+        QTimer.singleShot(8000, self.check_updates)
         self.tray.activated.connect(
             lambda why: self.to_launcher() if why == QSystemTrayIcon.Trigger else None
         )
         self.tray.show()
-        if not self.register(self.settings.value("shortcut", "Shift + Caps Lock")):
-            if not self.register("Ctrl + Alt + K"):
-                self.foot.setText("Shortcut unavailable")
+        if not self.register(self.settings.value("shortcut", "Shift + Caps Lock")) and not self.register("Ctrl + Alt + K"):
+            self.foot.setText("Shortcut unavailable")
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(80)
@@ -284,6 +317,23 @@ class Window(Drive, Live, QWidget):
         if e.button() == Qt.LeftButton and e.position().y() < 184:
             self.windowHandle().startSystemMove()
 
+    def check_updates(self):
+        def run():
+            found = update.newer()
+            if found and not self.closing:
+                self.update_found.emit(*found)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def offer_update(self, tag, url):
+        if tag == self.offered:
+            return
+        self.offered = tag
+        action = QAction(f"Get Windfall {tag.lstrip('v')}…", self)
+        action.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
+        self.tray_menu.insertAction(self.tray_menu.actions()[0], action)
+        self.tray.showMessage("Windfall update", f"Windfall {tag.lstrip('v')} is available. Open the tray menu to get it.")
+
     def nativeEvent(self, kind, message):
         msg = wt.MSG.from_address(int(message))
         if msg.message == 0x312 and msg.wParam == 78:
@@ -354,9 +404,10 @@ class Window(Drive, Live, QWidget):
         threading.Thread(target=accounts, daemon=True).start()
 
         def load():
+            launcher.warm()
             try:
                 rows = models()
-            except Exception:
+            except Exception:  # noqa: BLE001 - let startup continue without the catalog
                 rows = []
             if not self.closing:
                 self.model_list.emit(rows)
@@ -393,9 +444,10 @@ class Window(Drive, Live, QWidget):
         self.show_client()
 
     def end_chat(self):
-        if self.chat:
-            self.chat.close()
-            self.chat = None
+        for chat in self.chats.values():
+            chat.close()
+        self.chats.clear()
+        self.previous.clear()
 
     def show_client(self):
         self.update_scope()
@@ -835,7 +887,7 @@ class Window(Drive, Live, QWidget):
                 self.target.hwnd, self.target.pid, win.gui.GetWindowText(self.target.hwnd).strip()
             )
             self.update_scope()
-        except Exception:
+        except Exception:  # noqa: BLE001 - a stale target must be discarded
             self.set_target(None)
             self.end_with_message("That window is no longer available. Select another window.")
             return
@@ -891,21 +943,24 @@ class Window(Drive, Live, QWidget):
     def voice(self):
         self.activate()
 
-    def spawn(self, fn, stop, executing=False):
+    def spawn(self, fn, stop, executing=False, soft=False):
         self.work = stop
         self.began = time.monotonic()
         try:
-            self.interrupt.arm(stop, executing)
+            self.interrupt.arm(stop, executing, soft)
         except RuntimeError as e:
             self.complete(stop, None, e)
             return
 
+        self.run_worker(fn, stop)
+
+    def run_worker(self, fn, stop):
         def task():
             try:
                 with win.auto.UIAutomationInitializerInThread():
                     result = fn()
                 self.finished.emit(stop, result, None)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - forward worker errors to the GUI thread
                 self.finished.emit(stop, None, exc)
 
         threading.Thread(target=task, daemon=True).start()
@@ -917,8 +972,7 @@ class Window(Drive, Live, QWidget):
         if self.work:
             if self.work.is_set():
                 if self.driving:
-                    if self.next_voice is None:
-                        self.dismiss()
+                    self.dismiss()
                     return
                 self.back()
                 self.notice.setText("Stopped. Review the target before continuing.")
@@ -928,14 +982,16 @@ class Window(Drive, Live, QWidget):
             self.back()
 
     def complete(self, stop, result, error):
+        if self.driving:
+            lane = self.lanes.find(stop)
+            if lane:
+                self.finish_drive(lane, result, error)
+            return
         if stop is not self.work:
             return
         self.work = None
         self.interrupt.clear()
         self.clock.setText(f"{time.monotonic() - self.began:.1f} s")
-        if self.driving:
-            self.finish_drive(result, error)
-            return
         if not self.live and not isinstance(result, win.Target):
             self.reveal()
         if stop.is_set() or isinstance(error, Stopped):
@@ -1075,7 +1131,8 @@ class Window(Drive, Live, QWidget):
     def halt(self):
         self.stop_steering()
         self.next_voice = None
-        self.driving = None
+        self.lanes.set()
+        self.lanes.active.clear()
         self.release_hud()
         self.consent.clear()
         self.pause_voice()
@@ -1108,6 +1165,11 @@ class Window(Drive, Live, QWidget):
 
 def migrate_settings(settings):
     """Carry settings over from the pre-release name, once."""
+    if not settings.contains("speed_auto"):
+        # 0.4 adds "Auto" (Fast when it costs nothing extra); old defaults move to it.
+        if str(settings.value("speed", "Standard")) in ("Standard", ""):
+            settings.setValue("speed", "Auto")
+        settings.setValue("speed_auto", True)
     if settings.contains("migrated"):
         return
     old = QSettings("Sky" + "diveLocal", "Windows")
@@ -1118,6 +1180,11 @@ def migrate_settings(settings):
 
 
 def main():
+    from . import __version__
+    from .log import log, setup
+
+    setup()
+    log.info("Windfall %s started", __version__)
     app = QApplication(sys.argv)
     app.setApplicationName("Windfall")
     app.setQuitOnLastWindowClosed(False)

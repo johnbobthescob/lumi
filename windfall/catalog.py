@@ -7,6 +7,9 @@ from threading import Timer
 
 from .providers import CODEX, HIDDEN, executable
 
+# Models whose Fast tier Codex lists without an "increased usage" warning.
+FAST_FREE = set()
+
 
 def models():
     with (
@@ -52,6 +55,13 @@ def models():
                     for m in page["data"]
                     if not m.get("hidden")
                 )
+                for m in page["data"]:
+                    tiers = m.get("serviceTiers") or []
+                    if any(
+                        t.get("id") == "priority" and "increased usage" not in str(t.get("description", "")).lower()
+                        for t in tiers
+                    ):
+                        FAST_FREE.add(m["model"])
                 cursor = page.get("nextCursor")
                 if not cursor:
                     break

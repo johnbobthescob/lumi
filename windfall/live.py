@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from . import desktop as win
+from . import talk
 from .apps import normalize
 from .overlay import SHORTCUTS, Crop
 from .plan import GUIDE
@@ -82,7 +83,9 @@ class Live:
 
     def screen_for_target(self):
         if self.desktop_mode():
-            return QApplication.primaryScreen()
+            from . import screens
+
+            return screens.qt_screen(self.settings.value("screen", screens.MAIN))
         if self.target:
             try:
                 left, top, right, bottom = self.target.validate()
@@ -100,6 +103,7 @@ class Live:
     def activate(self, shortcut=False):
         if QApplication.activeModalWidget():
             return
+        talk.hush()
         if self.live or self.session or self.work:
             self.dismiss()
             return
@@ -215,6 +219,8 @@ class Live:
             self.auto_mic = True
         self.listening = stop = threading.Event()
         self.flow_turn = flow = FlowTurn(int(self.pill.winId())) if engine == FLOW else None
+        if flow:
+            flow.on_voice = talk.hush  # start talking and Windfall stops mid-sentence
         self.pill.status("Starting microphone…")
         self.pill.entry.setPlaceholderText(
             "Pause to send • mic to mute" if self.auto_mic else "Speak one request…"
@@ -267,8 +273,15 @@ class Live:
         if self.auto_mic:
             epoch = self.voice_epoch
 
+            private = talk.private_output()
+
             def resume():
                 if epoch == self.voice_epoch and self.auto_mic:
+                    # On speakers the mic would hear Windfall's own voice, so wait.
+                    # On headphones, listen straight away and talk over it.
+                    if talk.busy() and not private:
+                        QTimer.singleShot(100, resume)
+                        return
                     self.start_listening()
 
             QTimer.singleShot(180, resume)
@@ -295,7 +308,7 @@ class Live:
             self.pill.status("Mic paused")
             self.pill.add("Voice", str(error)[:300] or "Speech input failed.")
             return
-        if not text:
+        if not text or (isinstance(text, str) and talk.is_echo(text)):
             self.pill.status("Ready")
             self.resume_later()
             return
@@ -324,6 +337,7 @@ class Live:
             self.pill.entry.setFocus()
 
     def dismiss(self):
+        talk.hush()
         self.halt()
         self.pill.reset()
         self.live = False
@@ -361,6 +375,8 @@ class Live:
         )
         self.pill.add(who, text)
         self.pill.entry.setFocus()
+        if who == "Windfall" and not self.ahead:
+            talk.say(text, self.settings.value("speak", talk.HIGHER))
         if self.pending_voice:
             audio = self.pending_voice
             self.pending_voice = None
@@ -378,6 +394,7 @@ class Live:
             self.resume_later()
 
     def submit_pill(self, text):
+        talk.hush()
         self.hide()
         self.pill.entry.clear()
         self.pill.add("You", text)

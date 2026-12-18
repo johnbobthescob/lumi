@@ -85,6 +85,26 @@ def logo():
     return QIcon(pix)
 
 
+def badge(size=20, ratio=1.0):
+    """The app icon (wing on a navy tile) drawn at `size` logical pixels, sharp at any scaling."""
+    side = max(1, round(size * ratio))
+    pix = QPixmap(side, side)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(side / 128, side / 128)
+    p.setPen(Qt.NoPen)
+    tile = QLinearGradient(0, 0, 0, 128)
+    tile.setColorAt(0, QColor("#1b3350"))
+    tile.setColorAt(1, QColor("#0f1f31"))
+    p.setBrush(tile)
+    p.drawRoundedRect(QRectF(0, 0, 128, 128), 34, 34)
+    wing(p, 14, 27, 2.05)
+    p.end()
+    pix.setDevicePixelRatio(ratio)
+    return pix
+
+
 def landscape():
     pix = QPixmap(1500, 600)
     p = QPainter(pix)

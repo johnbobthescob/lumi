@@ -15,6 +15,7 @@ import win32ui
 from comtypes import COMError
 from PIL import Image, ImageChops, ImageStat
 
+from . import native
 from .freefall.gate import diff_score, downscale, thumbnail
 from .plan import KEYS
 from .providers import check
@@ -24,6 +25,8 @@ user = ct.WinDLL("user32", use_last_error=True)
 user.GetAncestor.restype = wt.HWND
 user.PrintWindow.argtypes = [wt.HWND, wt.HDC, wt.UINT]
 TAG = 0x5A7D17E
+# monotonic time of the user's last physical input while a task can pause for it
+PHYSICAL = [0.0]
 UIA_FOCUS = threading.Event()
 SYSTEM = Path(os.environ["SystemRoot"]) / "System32"
 
@@ -265,11 +268,15 @@ def focus(target, stop=None):
     try:
         control = auto.ControlFromHandle(target.hwnd)
         UIA_FOCUS.set()
+        if native.hooks():
+            native.hooks().wf_uia_focus(1)
         control.SetFocus()
     except (OSError, COMError):
         pass
     finally:
         UIA_FOCUS.clear()
+        if native.hooks():
+            native.hooks().wf_uia_focus(0)
     for _ in range(15):
         if stop:
             check(stop)

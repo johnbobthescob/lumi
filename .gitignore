@@ -13,3 +13,10 @@ dist/
 *.ico
 .claude/
 *.zip
+dist-next/
+native/*/target/
+windfall/bin/
+dist-*/
+research/
+launch/
+!docs/*.png
