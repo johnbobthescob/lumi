@@ -151,7 +151,23 @@ class Sheet(QDialog):
         return layout
 
     def showEvent(self, e):
-        self.move(self.parent().geometry().center() - self.rect().center())
+        parent = self.parent()
+        screen = None
+        if parent is not None and parent.isVisible():
+            screen = parent.screen()
+            target = parent.geometry().center() - self.rect().center()
+        else:
+            screen = QApplication.primaryScreen()
+            target = screen.availableGeometry().center() - self.rect().center() if screen else QPoint(0, 0)
+        if screen is None and QApplication.screens():
+            screen = QApplication.screens()[0]
+        if screen is not None:
+            area = screen.availableGeometry()
+            x = max(area.left(), min(target.x(), area.right() - self.width()))
+            y = max(area.top(), min(target.y(), area.bottom() - self.height()))
+            self.move(x, y)
+        else:
+            self.move(target)
         super().showEvent(e)
 
 
@@ -174,10 +190,33 @@ class Ring(QWidget):
         self.timeout.timeout.connect(self.hide)
 
     def point(self, pos):
+        px, py = pos
+        try:
+            import win32api
+
+            mon = win32api.MonitorFromPoint((int(px), int(py)), 2)
+            phys = win32api.GetMonitorInfo(mon)["Monitor"]
+        except Exception:  # noqa: BLE001 - fall back to Qt screen geometry matching
+            phys = None
         for screen in QApplication.screens():
-            origin = screen.geometry().topLeft()
-            point = origin + (QPoint(*pos) - origin) / screen.devicePixelRatio()
-            if screen.geometry().contains(point):
+            geom = screen.geometry()
+            dpr = screen.devicePixelRatio()
+            if phys is not None:
+                sw, sh = round(geom.width() * dpr), round(geom.height() * dpr)
+                if (phys[2] - phys[0], phys[3] - phys[1]) == (sw, sh):
+                    point = QPoint(
+                        geom.x() + round((px - phys[0]) / dpr),
+                        geom.y() + round((py - phys[1]) / dpr),
+                    )
+                    if geom.contains(point):
+                        self.setGeometry(point.x() - 40, point.y() - 40, 80, 80)
+                        self.show()
+                        self.raise_()
+                        self.timeout.start(6500)
+                        return
+            origin = geom.topLeft()
+            point = origin + (QPoint(int(px), int(py)) - origin) / dpr
+            if geom.contains(point):
                 self.setGeometry(point.x() - 40, point.y() - 40, 80, 80)
                 self.show()
                 self.raise_()

@@ -15,6 +15,11 @@ SEPARATE = re.compile(
 
 STOP_WORDS = {"stop", "stop it", "stop that", "cancel", "cancel that", "never mind", "nevermind", "wait stop",
               "stop listening", "end session", "that's enough", "enough"}
+STOP_TAILS = {
+    "now", "please", "it", "that", "this", "everything", "all", "working", "talking",
+    "listening", "windfall", "right now", "it now", "that now", "everything now",
+    "doing that", "blue", "orange", "both",
+}
 
 
 def spoken(value):
@@ -25,9 +30,14 @@ def spoken(value):
 def is_stop(value):
     said = spoken(value)
     words = said.split()
-    return said in STOP_WORDS or said.startswith(("stop ", "cancel ")) or (
-        len(words) in (2, 3) and len(set(words)) == 1 and words[0] in STOP_WORDS
-    )
+    if said in STOP_WORDS:
+        return True
+    if len(words) in (2, 3) and len(set(words)) == 1 and words[0] in STOP_WORDS:
+        return True
+    if words and words[0] in ("stop", "cancel"):
+        tail = " ".join(words[1:])
+        return tail in STOP_TAILS
+    return False
 
 
 class Route(NamedTuple):
@@ -81,35 +91,53 @@ class Lanes:
         self.browser = browser
         self.active = OrderedDict()
         self.emergency = threading.Event()
+        self._lock = threading.RLock()
 
     @property
     def latest(self):
-        return next(reversed(self.active.values()), None)
+        with self._lock:
+            return next(reversed(self.active.values()), None)
 
     def find(self, stop):
-        return next((lane for lane in self.active.values() if lane.task.stop is stop), None)
+        with self._lock:
+            return next((lane for lane in self.active.values() if lane.task.stop is stop), None)
 
     def start(self, name, task):
-        if name not in COLORS or name in self.active or (not self.browser and name != PRIMARY):
-            raise ValueError("Lane unavailable")
-        self.active[name] = Lane(name, task)
-        if self.is_set():  # Esc may have arrived just as the second worker was starting.
-            task.stop.set()
+        with self._lock:
+            if name not in COLORS or name in self.active or (not self.browser and name != PRIMARY):
+                raise ValueError("Lane unavailable")
+            self.active[name] = Lane(name, task)
+            if self.is_set():  # Esc may have arrived just as the second worker was starting.
+                task.stop.set()
 
     def address(self, name):
-        self.active.move_to_end(name)
-        return self.active[name]
+        with self._lock:
+            self.active.move_to_end(name)
+            return self.active[name]
 
     def stop(self, name):
-        lane = self.active[name]
-        lane.task.stop.set()
-        lane.status = "Stopping…"
-        self.active.move_to_end(name, last=False)
+        with self._lock:
+            lane = self.active[name]
+            lane.task.stop.set()
+            lane.status = "Stopping…"
+            self.active.move_to_end(name, last=False)
+
+    def remove(self, name):
+        with self._lock:
+            return self.active.pop(name, None)
+
+    def clear(self):
+        with self._lock:
+            lanes = list(self.active.values())
+            self.active.clear()
+            return lanes
 
     def is_set(self):
         return self.emergency.is_set()
 
     def set(self):
         self.emergency.set()
-        for lane in self.active.copy().values():
+        with self._lock:
+            lanes = list(self.active.values())
+        for lane in lanes:
             lane.task.stop.set()

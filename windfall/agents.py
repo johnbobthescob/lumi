@@ -185,10 +185,10 @@ def _edit(path, old, new, apply):
 def toml_edit(path, name, body, apply=False, check=False):
     """Only replace intact Windfall blocks. Validate the whole file before writing."""
     old = _read(path)
-    text = old.decode("utf-8")
+    text = old.decode("utf-8-sig")
     settings = tomllib.loads(text)
     marker = f"# Windfall {name}"
-    pattern = rf"(?ms)^{re.escape(marker)} begin ([0-9a-f]+)\r?\n(.*?)^{re.escape(marker)} end\r?\n"
+    pattern = rf"(?ms)^{re.escape(marker)} begin ([0-9a-f]+)\r?\n(.*?)^{re.escape(marker)} end(?:\r?\n|\Z)"
     match = re.search(pattern, text)
     if match:
         if hashlib.sha256(match[2].replace("\r\n", "\n").encode()).hexdigest() != match[1]:
@@ -255,7 +255,7 @@ def _ours(group):
 def _claude(port, apply=False, check=False):
     path = claude_path()
     old = _read(path)
-    settings = json.loads(old.decode("utf-8-sig") or "{}")
+    settings = json.loads(old.decode("utf-8-sig").strip() or "{}")
     if not isinstance(settings, dict) or not isinstance(settings.get("hooks", {}), dict):
         raise ValueError("Invalid Claude settings")  # noqa: TRY004
     hooks = settings.setdefault("hooks", {})

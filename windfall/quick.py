@@ -257,16 +257,20 @@ class _Windows:
                 pass  # some providers advertise TextPattern but only support Value
         writable = False
         if value:
-            raw = value.CurrentValue
-            text = raw if len(raw) <= LIMIT else None
+            raw = value.CurrentValue or ""
+            if text is None:
+                text = raw if len(raw) <= LIMIT else None
             writable = not value.CurrentIsReadOnly
         elif pattern and role in ("edit", "document"):
             writable = pattern.DocumentRange.GetAttributeValue(uia.UIA_IsReadOnlyAttributeId) is False
-        ctx = Context(hwnd, pid, rid, app.name, title, node.CurrentName, role,
+        ctx = Context(hwnd, pid, rid, app.name, title, node.CurrentName or "", role,
                       bool(writable and node.CurrentIsEnabled and role in ("edit", "document", "combobox")),
                       text, selection, caret, elevated=_elevated(pid), terminal=terminal)
         if nearby:
-            ctx = replace(ctx, nearby=_visible(client, hwnd, deadline - .035))
+            # Reserve time for clipboard fallback if selection wasn't readable via TextPattern.
+            vis_cutoff = deadline - (0.14 if (ctx.selection is None and ctx.text != "") else 0.035)
+            if time.monotonic() < vis_cutoff:
+                ctx = replace(ctx, nearby=_visible(client, hwnd, vis_cutoff))
         self.check(client, ctx)
         return ctx, value, pattern
 
@@ -321,7 +325,9 @@ class Clipboard:
                 elif fmt in (2, 3, 9, 14, 128, 130, 131, 142) or 0x200 <= fmt < 0x400:
                     raise RuntimeError("This clipboard format can't be restored safely.")
                 else:
-                    formats[fmt] = clip.GetGlobalMemory(clip.GetClipboardDataHandle(fmt))
+                    handle = clip.GetClipboardDataHandle(fmt)
+                    if handle:
+                        formats[fmt] = clip.GetGlobalMemory(handle)
                 fmt = clip.EnumClipboardFormats(fmt)
             return clip.GetClipboardSequenceNumber(), formats
 
@@ -392,6 +398,7 @@ class Quick:
         self.send = send or _send
         self.budget = budget
         self._undo = None
+        self.last_wrote = False
         self._busy = threading.Lock()
 
     @property
@@ -408,9 +415,15 @@ class Quick:
         if time.monotonic() >= deadline - .025:
             raise TimeoutError("Couldn't verify the selection in time.")
         self.send("ctrl+c")
-        seq, selected = self.clipboard.copied(previous, ctx.pid, min(time.monotonic() + .10, deadline))
-        if seq != previous:
-            self.clipboard.replace(seq, data)
+        seq = previous
+        try:
+            seq, selected = self.clipboard.copied(previous, ctx.pid, min(time.monotonic() + .10, deadline))
+        finally:
+            if seq != previous:
+                try:
+                    self.clipboard.replace(seq, data)
+                except Exception:  # noqa: BLE001, S110 - never overwrite a newer copy
+                    pass
         if len(selected) > LIMIT:
             raise RuntimeError("Select a shorter passage.")
         return replace(ctx, selection=selected or None)
@@ -461,11 +474,13 @@ class Quick:
         if not isinstance(answer, str) or not answer.strip() or "\x00" in answer:
             raise RuntimeError("The model didn't return usable text.")
         answer = answer.strip()
+        self.last_wrote = False
         if writing:
             new = _splice(ctx, answer)
             if new != ctx.text:
                 self._write(ctx, new, answer)
                 self._undo = (replace(ctx, nearby=""), new)
+                self.last_wrote = True
         return answer
 
     def undo(self):
@@ -480,18 +495,24 @@ class Quick:
 
         deadline = time.monotonic() + self.budget
 
+        entered = False
+
         def edit(client, begin):
+            nonlocal entered
+            entered = True
             try:
                 live, value, pattern = self.uia.read(client, deadline, False)
                 _guard(live, True)
                 if expected is None:
-                    if replace(live, selection=before.selection) != before:
+                    # Window titles can update (e.g., unread badges) while waiting for the model.
+                    if replace(live, title=before.title, selection=before.selection) != before:
                         raise RuntimeError("The field changed. I left it alone.")
                     live = self._copy(client, live, deadline)
-                    matches = live == before
+                    matches = replace(live, title=before.title) == before
                 else:
                     matches = (live.text == expected and
-                               replace(live, text=before.text, selection=before.selection, caret=before.caret) == before)
+                               replace(live, title=before.title, text=before.text,
+                                       selection=before.selection, caret=before.caret) == before)
                 if not matches:
                     raise RuntimeError("The field or selection changed. I left it alone.")
                 self.uia.check(client, live)
@@ -519,7 +540,14 @@ class Quick:
 
         if not self._busy.acquire(blocking=False):
             raise RuntimeError("A quick edit is still running.")
-        finished, result = elements._oneshot(edit, self.budget + .2)
+        try:
+            finished, result = elements._oneshot(edit, self.budget + .2)
+        except Exception:
+            if not entered:
+                self._busy.release()
+            raise
+        if finished and not entered:
+            self._busy.release()
         if not finished or result is not True:
             raise RuntimeError(result if isinstance(result, str) else "Couldn't verify the edit. Check the field.")
 
@@ -530,13 +558,26 @@ class Quick:
                 raise RuntimeError("The field stopped responding.")
             self.send("backspace")
             return
+        from .dictate import _private_formats
+
         previous, data = self.clipboard.snapshot()
-        seq = self.clipboard.replace(previous, {13: (text + "\0").encode("utf-16-le")}, rollback=data)
+        normalized = text.replace("\r\n", "\n").replace("\n", "\r\n")
+        payload = {13: (normalized + "\0").encode("utf-16-le"), **_private_formats()}
+        seq = self.clipboard.replace(previous, payload, rollback=data)
+        failed = False
         try:
             self.uia.check(client, live)
             if time.monotonic() >= deadline:
                 raise RuntimeError("The field stopped responding.")
             self.send("ctrl+v")
             time.sleep(.09)  # SendInput queues the chord. Give the receiver time to read it.
+        except BaseException:
+            failed = True
+            raise
         finally:
-            self.clipboard.replace(seq, data)
+            try:
+                self.clipboard.replace(seq, data)
+            except Exception as exc:
+                if not failed:
+                    raise
+                log.info("Quick paste left the clipboard alone (%s)", type(exc).__name__)

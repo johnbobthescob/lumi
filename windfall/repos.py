@@ -129,7 +129,7 @@ def _todos(repo, base, untracked):
     return lines[:10]
 
 
-def status(repo, github=False, previous=None, now=None):
+def status(repo, github=False, previous=None, now=None, *, gh_ready=None):
     """Unix seconds. Only consecutive observations on the same branch establish dirty age."""
     repo = Path(repo).absolute()
     now = time.time() if now is None else now
@@ -162,14 +162,25 @@ def status(repo, github=False, previous=None, now=None):
             since = previous.get("dirty_since", now)
         row.update(dirty_since=since, dirty_days=int((now - since) // 86400),
                    todos=_todos(repo, ["HEAD"] if stamp else ["--cached"], untracked))
-    if github and shutil.which("gh") and _run(repo, "gh", "auth", "status", "--hostname", "github.com") is not None:
-        row.update(_github(repo))
+    if github:
+        if gh_ready is None:
+            gh_ready = bool(shutil.which("gh")) and _run(repo, "gh", "auth", "status", "--hostname", "github.com") is not None
+        fetched = _github(repo) if gh_ready else {}
+        for key in ("runs", "reviews", "checks"):
+            if key in fetched:
+                row[key] = fetched[key]
+            elif previous and key in previous:
+                row[key] = previous[key]
     return row
 
 
 def watch(paths, prev=(), github=False):
     old = {r["path"]: r for r in prev}
-    return [r for p in paths if (r := status(p, github, old.get(str(Path(p).absolute()))))]
+    gh_ready = None
+    if github and paths:
+        first = Path(paths[0]).absolute()
+        gh_ready = bool(shutil.which("gh")) and _run(first, "gh", "auth", "status", "--hostname", "github.com") is not None
+    return [r for p in paths if (r := status(p, github, old.get(str(Path(p).absolute())), gh_ready=gh_ready))]
 
 
 def status_text(repos):

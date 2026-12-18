@@ -13,7 +13,8 @@ dictation never transcribes Windfall's own voice.
 
 import re
 import threading
-from queue import Empty, Queue
+import time
+from queue import Empty, Full, Queue
 
 from . import listen
 
@@ -42,8 +43,11 @@ MAX_CHARS = 600
 
 _engine = []
 _engine_lock = threading.Lock()
+_generate_lock = threading.Lock()
+_playback_lock = threading.Lock()
 _download = []
 _current = {"stop": None, "thread": None}
+_finished_at = [None]
 _lock = threading.Lock()
 
 
@@ -94,7 +98,9 @@ def warm():
 
     def run():
         try:
-            _load().generate("Ready.", _config(0))
+            tts = _load()
+            with _generate_lock:
+                tts.generate("Ready.", _config(0))
         except Exception:  # noqa: BLE001, S110 - speaking later reports nothing either
             pass
 
@@ -148,22 +154,25 @@ def say(text, choice, lane=None):
 
     `lane` ("Blue", "Orange") picks that agent's own voice, so two agents
     never sound alike."""
-    hush()
     if choice not in VOICES or not ready():
+        hush()
         if choice in VOICES:
             prepare()
         return False
     text = speakable(text)
     if not text:
+        hush()
         return False
-    import time
-
-    _spoken.append((time.monotonic(), set(_words(text))))
-    del _spoken[:-4]
     stop = threading.Event()
     sid = VOICES[choice] + LANE_VOICE.get(lane, 0)
     thread = threading.Thread(target=_speak, args=(text, sid, stop), daemon=True, name="Windfall speech")
     with _lock:
+        old = _current["stop"]
+        if old:
+            old.set()
+        _spoken.append((time.monotonic(), set(_words(text))))
+        del _spoken[:-4]
+        _finished_at[0] = None
         _current["stop"], _current["thread"] = stop, thread
     thread.start()
     return True
@@ -189,15 +198,21 @@ def _words(text):
 
 def is_echo(heard, window=20.0):
     """True when a transcript is mostly words Windfall itself just said."""
-    import time
-
     words = _words(heard)
     if len(words) < 2:
         return False
+    now = time.monotonic()
+    with _lock:
+        entries = list(_spoken)
+        ended = _finished_at[0]
     recent = set()
-    for when, said in _spoken:
-        if time.monotonic() - when < window:
-            recent |= said
+    for when, said in entries:
+        if now - when >= window:
+            continue
+        # Once playback has ended/been hushed, only filter lingering room echo briefly.
+        if ended is not None and ended >= when and now - ended > 2.5:
+            continue
+        recent |= said
     return bool(recent) and sum(w in recent for w in words) / len(words) >= 0.7
 
 
@@ -205,8 +220,9 @@ def hush():
     """Stop speaking now (the user started talking or typing, or ended the session)."""
     with _lock:
         stop = _current["stop"]
-    if stop:
-        stop.set()
+        if stop:
+            stop.set()
+            _finished_at[0] = time.monotonic()
 
 
 def busy():
@@ -225,40 +241,61 @@ def _speak(text, sid, stop):
     config = _config(sid)
     chunks = Queue(maxsize=2)
 
+    def _put(item):
+        while not stop.is_set():
+            try:
+                chunks.put(item, timeout=0.05)
+                return
+            except Full:
+                continue
+
     def produce():
         for part in sentences(text):
             if stop.is_set():
                 break
             try:
-                audio = tts.generate(part, config)
+                with _generate_lock:
+                    if stop.is_set():
+                        break
+                    audio = tts.generate(part, config)
             except Exception:  # noqa: BLE001
                 break
-            chunks.put((audio.samples, audio.sample_rate))
-        chunks.put(None)
+            _put((audio.samples, audio.sample_rate))
+        _put(None)
 
     threading.Thread(target=produce, daemon=True).start()
-    stream = None
-    try:
-        while not stop.is_set():
-            try:
-                item = chunks.get(timeout=0.05)
-            except Empty:
-                continue
-            if item is None:
-                break
-            samples, rate = item
-            if stream is None:
-                stream = sd.RawOutputStream(samplerate=rate, channels=1, dtype="float32", blocksize=2048)
-                stream.start()
-            _play(stream, samples, rate, stop)
-        if stream is not None and not stop.is_set():
-            stop.wait(0.12)  # let the device drain the last block
-    except Exception:  # noqa: BLE001, S110 - no audio device, device unplugged...
-        pass
-    finally:
-        if stream is not None:
-            stream.abort() if stop.is_set() else stream.stop()
-            stream.close()
+    with _playback_lock:
+        stream = None
+        try:
+            while not stop.is_set():
+                try:
+                    item = chunks.get(timeout=0.05)
+                except Empty:
+                    continue
+                if item is None:
+                    break
+                samples, rate = item
+                if stream is None:
+                    stream = sd.RawOutputStream(samplerate=rate, channels=1, dtype="float32", blocksize=2048)
+                    stream.start()
+                _play(stream, samples, rate, stop)
+            if stream is not None and not stop.is_set():
+                stop.wait(0.12)  # let the device drain the last block
+        except Exception:  # noqa: BLE001, S110 - no audio device, device unplugged...
+            pass
+        finally:
+            if stream is not None:
+                try:
+                    stream.abort() if stop.is_set() else stream.stop()
+                except Exception:  # noqa: BLE001, S110 - audio device may already be gone
+                    pass
+                try:
+                    stream.close()
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            with _lock:
+                if _current["stop"] is stop:
+                    _finished_at[0] = time.monotonic()
 
 
 def _play(stream, samples, rate, stop):

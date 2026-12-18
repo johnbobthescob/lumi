@@ -85,15 +85,22 @@ class Session:
         else:
             answer = ask(self.client, question, image, self.stop, self.model)
         if self.audio:
+            extracted = False
             try:
-                text = json.loads(answer.strip().removeprefix("```json").strip("`\n "))["transcript"]
+                raw = answer.strip().removeprefix("```json").strip().strip("`").strip()
+                text = json.loads(raw)["transcript"]
                 if isinstance(text, str) and text.strip():
                     self.transcript = self.text = text.strip()[:4000]
+                    extracted = True
             except (KeyError, TypeError, ValueError):
                 pass
-            self.audio = None
-        check(self.stop)
-        step = decode(answer, size, buttons, self.mode)
+            check(self.stop)
+            step = decode(answer, size, buttons, self.mode)
+            if extracted or step.command.verb != "observe":
+                self.audio = None
+        else:
+            check(self.stop)
+            step = decode(answer, size, buttons, self.mode)
         if self.region and step.command.verb not in (
             "answer",
             "done",
@@ -125,16 +132,29 @@ class Session:
         if step.local:
             return
         if len(self.history) >= LIMIT:
-            raise RuntimeError("Eight actions reached. Check the result and start a new request.")
+            from .plan import Command, Step
+
+            self.step = Step(Command("done", {}, "done"), "Eight actions reached. Check the result and start a new request.")
+            return
         # Wait for the UI to settle before requesting another decision.
-        deadline = time.monotonic() + 1.6
+        began = time.monotonic()
+        deadline = began + 1.6
         last = win.thumbnail(self.frame.image)
+        changed = False
         while time.monotonic() < deadline:
             self.stop.wait(0.18)
             check(self.stop)
-            image, _ = win.capture(self.target)
+            try:
+                image, _ = win.capture(self.target)
+            except RuntimeError:
+                continue
+            if self.frame.area and self.frame.full_size and image.size != self.frame.full_size:
+                break
             thumb = win.thumbnail(self.frame.crop(image))
-            if win.diff_score(last, thumb) < 1.0 and deadline - time.monotonic() < 1.25:
+            score = win.diff_score(last, thumb)
+            if score >= 1.0:
+                changed = True
+            elif changed or time.monotonic() - began > 0.45:
                 break
             last = thumb
         self.propose()

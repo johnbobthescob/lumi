@@ -77,7 +77,7 @@ def request(path, data=None):
     """Direct loopback only. No proxies or redirects for the token."""
     try:
         settings = api.settings()
-        conn = http.client.HTTPConnection(api.HOST, settings["port"], timeout=3)
+        conn = http.client.HTTPConnection(api.HOST, settings["port"], timeout=6)
         try:
             headers = {api.HEADER: settings["token"], "Content-Type": "application/json"}
             body = None if data is None else json.dumps(data).encode()
@@ -116,6 +116,12 @@ TOOLS = [
         wait_seconds={"type": "number", "minimum": 0, "maximum": 120, "default": 30},
     ),
     _tool(
+        "task_status",
+        "Check the status or final result of a browser task by id.",
+        ["id"],
+        id={"type": "string", "minLength": 1, "maxLength": 64},
+    ),
+    _tool(
         "notify",
         "Show a notification and optionally speak it.",
         ["message"],
@@ -133,6 +139,8 @@ def call(name, args):
         return request("/recall", {"query": _string(args, "query")})
     if name == "windfall_notify":
         return request("/notify", {"message": _string(args, "message"), "speak": _speak(args)})
+    if name == "windfall_task_status":
+        return request("/task/" + _id(args.get("id")))
     if name != "windfall_browser_task":
         return request("/" + name.removeprefix("windfall_"))
     wait = args.get("wait_seconds", 30)
@@ -217,8 +225,11 @@ def serve(source, sink):
         except (ValueError, RecursionError):
             reply = _error(None, -32700, "Parse error")
         if reply is not None:
-            sink.write((json.dumps(reply) + "\n").encode())
-            sink.flush()
+            try:
+                sink.write((json.dumps(reply) + "\n").encode())
+                sink.flush()
+            except OSError:
+                return
 
 
 def _pipe(index, mode):

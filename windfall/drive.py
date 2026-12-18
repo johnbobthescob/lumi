@@ -206,6 +206,8 @@ class Drive:
             if said:
                 task.where = "\n\n".join(filter(None, [said, task.where]))
         self.lanes.start(name, task)
+        if getattr(self, "starting_owner", None) and hasattr(self, "lane_owners"):
+            self.lane_owners[id(task)] = self.starting_owner
         if first:
             self.work = self.lanes
             self.began = time.monotonic()
@@ -279,6 +281,7 @@ class Drive:
 
         def heard(text):
             if engine == LIVE and text.startswith("“") and not stop.is_set():
+                self.steering_heard = True
                 self.drive_status.emit(stop, "Heard " + text, "")
 
         if engine == FLOW and speech_ready():
@@ -292,6 +295,8 @@ class Drive:
         if not (engine in (LIVE, DIRECT, API, WINDOWS) or (engine == FLOW and browser)):
             return
         self.steering = stop = threading.Event()
+        self.steering_heard = False
+        self.steering_engine = engine
         turn = None
         if engine == FLOW:
             self.flow_turn = turn = FlowTurn(int(self.pill.winId()))
@@ -320,6 +325,8 @@ class Drive:
         if self.steering:
             self.steering.set()
             self.steering = None
+        self.steering_heard = False
+        self.steering_engine = None
 
     def rearm_steering(self, task):
         # Any lane still working gets the shared listener back.
@@ -394,6 +401,9 @@ class Drive:
     def show_progress(self, task, status, transcript):
         # A shared utterance can outlive the worker that first opened the mic.
         if isinstance(task, threading.Event):
+            if task is self.listening and self.live:
+                self.pill.status(status)
+                return
             if task is not self.steering or not self.driving:
                 return
             task = self.driving
@@ -514,7 +524,7 @@ class Drive:
             self.dismiss()
             return
         name, task = lane.name, lane.task
-        del self.lanes.active[name]
+        self.lanes.remove(name)
         self.pointers[name].hide()
         stopped = task.stop.is_set() or isinstance(error, Stopped) or (result and result.verb == "stop")
         if hasattr(self, "lane_finished"):
@@ -543,9 +553,24 @@ class Drive:
         self.work = None
         self.interrupt.clear()
         # A reply can arrive in the middle of the user's next sentence.
-        if self.steering and not stopped and not error:
+        # Keep the open steering listener only if the user is already speaking,
+        # or if it matches the chosen engine and won't record our own TTS over speakers.
+        configured = self.settings.value("voice", WINDOWS)
+        speaking = self.settings.value("speak", talk.HIGHER) in talk.VOICES and not talk.private_output()
+        keep_mic = (
+            self.steering
+            and not stopped
+            and not error
+            and (
+                getattr(self, "steering_heard", False)
+                or (getattr(self, "steering_engine", configured) == configured and not speaking)
+            )
+        )
+        if keep_mic:
             self.listening = self.steering
             self.steering = None
+            self.steering_heard = False
+            self.steering_engine = None
         else:
             self.stop_steering()
         self.release_hud()

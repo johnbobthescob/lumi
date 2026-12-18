@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -45,12 +46,13 @@ def _editor_folder(app, title):
     storage = Path(os.environ.get("APPDATA", ".")) / EDITORS[app] / "User/globalStorage/storage.json"
     try:
         data = json.loads(storage.read_text(encoding="utf-8"))
-        entries = data.get("profileAssociations", {}).get("workspaces", {})
+        entries = (data.get("profileAssociations") or {}).get("workspaces") or {}
         uris = list(entries)
-        state = data.get("windowsState", {})
-        for item in [state.get("lastActiveWindow", {}), *state.get("openedWindows", [])]:
-            uris.append(item.get("folder") or item.get("folderUri") or "")
-        uris.extend(data.get("backupWorkspaces", {}).get("folders", []))
+        state = data.get("windowsState") or {}
+        for item in [state.get("lastActiveWindow"), *(state.get("openedWindows") or [])]:
+            if isinstance(item, dict):
+                uris.append(item.get("folder") or item.get("folderUri") or "")
+        uris.extend((data.get("backupWorkspaces") or {}).get("folders") or [])
         parts = {part.casefold() for part in title.split(" - ")}
         matches = set()
         for uri in uris:
@@ -155,6 +157,10 @@ class Windows:
 
     def open(self, window):
         exe, folder, app = window["exe"], window.get("folder"), _app(window)
+        if app == "windowsterminal.exe":
+            wt = shutil.which("wt.exe")
+            if wt:
+                exe = wt
         if not Path(exe).is_file():
             raise FileNotFoundError(exe)
         if folder and (not _local(folder) or not Path(folder).is_dir()):
@@ -164,7 +170,10 @@ class Windows:
         elif folder and app in EDITORS:
             os.startfile(exe, arguments=subprocess.list2cmdline(["--new-window", folder]))
         elif folder and app in TERMINALS:
-            os.startfile(exe, cwd=folder)
+            if app == "windowsterminal.exe":
+                os.startfile(exe, arguments=subprocess.list2cmdline(["-d", folder]))
+            else:
+                os.startfile(exe, cwd=folder)
         else:
             os.startfile(exe)
 
@@ -177,8 +186,9 @@ class Windows:
         if pid != current["pid"] or _process_path(pid) != current["exe"]:
             raise RuntimeError("Window changed")
         flags, show, minimum, maximum, rect = placement
-        if show not in (1, 2, 3) or not ctypes.windll.user32.MonitorFromRect(
-                (ctypes.c_long * 4)(*rect), 0):
+        mon_from_rect = ctypes.windll.user32.MonitorFromRect
+        mon_from_rect.restype = ctypes.c_void_p
+        if show not in (1, 2, 3) or not mon_from_rect((ctypes.c_long * 4)(*rect), 0):
             raise ValueError("Placement unavailable")
         gui.SetWindowPlacement(hwnd, (flags & 2, show, tuple(minimum), tuple(maximum), tuple(rect)))
 

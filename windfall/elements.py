@@ -1,6 +1,7 @@
 """Bounded UI Automation snapshots. No COM interfaces leave the worker thread."""
 
 import ctypes
+import ctypes.wintypes
 import json
 import os
 import threading
@@ -119,9 +120,16 @@ def _collect(root, view_rect, image_size, deadline, start=1, layer="", limit=80,
         # Only query individual editable fields that survived the ancestor check.
         value = ""
         if role in ("edit", "combobox", "spinner"):
-            value = _text(node.GetCurrentPropertyValue(uia.UIA_ValueValuePropertyId))
-        rid = node.GetCachedPropertyValue(uia.UIA_RuntimeIdPropertyId)
-        result.append(Element(i, role, _text(node.CachedName), value, rect, centre, tuple(rid), layer))
+            try:
+                value = _text(node.GetCurrentPropertyValue(uia.UIA_ValueValuePropertyId))
+            except comtypes.COMError:
+                value = ""
+        try:
+            rid = node.GetCachedPropertyValue(uia.UIA_RuntimeIdPropertyId)
+            name = _text(node.CachedName)
+        except comtypes.COMError:
+            continue
+        result.append(Element(i, role, name, value, rect, centre, tuple(rid), layer))
     return result
 
 
@@ -137,6 +145,11 @@ def _eligible(hwnd):
 TOOLTIPS = {"tooltips_class32", "Xaml_WindowedPopupClass_Tooltip"}
 
 
+_USER32 = ctypes.WinDLL("user32", use_last_error=True)
+_USER32.GetAncestor.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.UINT]
+_USER32.GetAncestor.restype = ctypes.wintypes.HWND
+
+
 def layers(hwnd, view_rect):
     """Open menus and popups drawn over `hwnd`, topmost first.
 
@@ -146,7 +159,7 @@ def layers(hwnd, view_rect):
     for the same reason (MIT).
     """
     pid = win32process.GetWindowThreadProcessId(hwnd)[1]
-    root = ctypes.windll.user32.GetAncestor(hwnd, 3)
+    root = _USER32.GetAncestor(hwnd, 3)
     above = []
     win32gui.EnumWindows(lambda h, _: above.append(h), None)  # front to back
     if hwnd not in above:
@@ -164,7 +177,7 @@ def layers(hwnd, view_rect):
             # A classic menu, or a popup owned by this app window (a dropdown,
             # a context menu). Free-floating windows of the same app (an
             # overlay, a mini player) are not "on top" of what the user is doing.
-            if kind != "#32768" and (owner != pid or ctypes.windll.user32.GetAncestor(h, 3) != root):
+            if kind != "#32768" and (owner != pid or _USER32.GetAncestor(h, 3) != root):
                 continue
             l, t, r, b = win32gui.GetWindowRect(h)
             if r - l < 8 or b - t < 8 or r <= view_rect[0] or l >= view_rect[2] or b <= view_rect[1] or t >= view_rect[3]:
@@ -186,13 +199,19 @@ def _snapshot(client, deadline, hwnd, view_rect, image_size, prefer=""):
     for h, kind in on_top:
         if len(result) >= 25:  # leave room for the app's own controls
             break
-        root = client.ElementFromHandleBuildCache(h, _request(client))
-        found = _collect(root, view_rect, image_size, deadline, len(result) + 1, kind, 25 - len(result))
+        try:
+            root = client.ElementFromHandleBuildCache(h, _request(client))
+            found = _collect(root, view_rect, image_size, deadline, len(result) + 1, kind, 25 - len(result))
+        except comtypes.COMError:
+            continue
         if kind == "popup" and any(e.role == "menuitem" for e in found):
             for e in found:
                 e.layer = "menu"
         result.extend(found)
-    root = client.ElementFromHandleBuildCache(hwnd, _request(client))
+    try:
+        root = client.ElementFromHandleBuildCache(hwnd, _request(client))
+    except comtypes.COMError:
+        return result
     return result + _collect(root, view_rect, image_size, deadline, len(result) + 1, prefer=prefer)
 
 
@@ -204,8 +223,11 @@ def _valid(client, deadline, hwnd, element):
     except win32gui.error:
         return False
     for root_hwnd in roots:
-        if _valid_in(client, deadline, root_hwnd, element):
-            return True
+        try:
+            if _valid_in(client, deadline, root_hwnd, element):
+                return True
+        except comtypes.COMError:
+            continue
     return False
 
 
@@ -242,7 +264,9 @@ def _worker():
                 client = comtypes.client.CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
             if time.monotonic() < deadline:
                 result.append(fn(client, deadline, *args))
-        except (comtypes.COMError, OSError, win32gui.error, ValueError, TypeError):
+        except TimeoutError:
+            pass  # budget hit is normal on complex trees; keep the COM client warm
+        except Exception:  # noqa: BLE001 - worker must never die and deadlock _busy
             client = None
         finally:
             _busy.release()
@@ -289,10 +313,13 @@ def _roots(hwnd, element):
 def _locate(client, deadline, hwnd, element):
     """The live UIA node for a listed element, or None."""
     for root_hwnd in _roots(hwnd, element):
-        root = client.ElementFromHandleBuildCache(root_hwnd, _request(client))
-        for role, node in _controls(root, deadline):
-            if role == element.role and tuple(node.GetCachedPropertyValue(uia.UIA_RuntimeIdPropertyId)) == element.runtime_id:
-                return node
+        try:
+            root = client.ElementFromHandleBuildCache(root_hwnd, _request(client))
+            for role, node in _controls(root, deadline):
+                if role == element.role and tuple(node.GetCachedPropertyValue(uia.UIA_RuntimeIdPropertyId)) == element.runtime_id:
+                    return node
+        except comtypes.COMError:
+            continue
     return None
 
 
@@ -325,8 +352,11 @@ def _oneshot(fn, budget):
     gate = threading.Lock()
 
     def run():
+        inited = False
+        client = None
         try:
             comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+            inited = True
             client = comtypes.client.CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
 
             def begin():
@@ -340,6 +370,9 @@ def _oneshot(fn, budget):
         except (comtypes.COMError, OSError, win32gui.error, ValueError, TypeError, TimeoutError) as exc:
             out.append(exc)
         finally:
+            client = None
+            if inited:
+                comtypes.CoUninitialize()
             done.set()
 
     threading.Thread(target=run, daemon=True, name="Windfall press").start()

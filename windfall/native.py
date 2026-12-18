@@ -7,9 +7,11 @@ their own thread, so the user's typing and cursor never wait on Python.
 import ctypes as c
 import os
 import sys
+import threading
 from pathlib import Path
 
 _lib = []
+_lock = threading.Lock()
 
 
 def _candidates():
@@ -25,24 +27,31 @@ def hooks():
     """The hooks library, or None (not built, or WINDFALL_PYTHON_HOOKS=1)."""
     if _lib:
         return _lib[0]
-    lib = None
-    if os.environ.get("WINDFALL_PYTHON_HOOKS") != "1":
-        for path in _candidates():
-            if path.is_file():
-                try:
-                    lib = c.CDLL(str(path))
-                except OSError:
-                    continue
-                lib.wf_start.argtypes = [c.c_ssize_t, c.c_size_t]
-                lib.wf_start.restype = c.c_int
-                for name in ("wf_chord", "wf_watch_mouse", "wf_uia_focus", "wf_quick"):
-                    if not hasattr(lib, name):  # an older DLL without the quick tap
+    with _lock:
+        if _lib:
+            return _lib[0]
+        lib = None
+        if os.environ.get("WINDFALL_PYTHON_HOOKS") != "1":
+            for path in _candidates():
+                if path.is_file():
+                    try:
+                        candidate = c.CDLL(str(path))
+                        candidate.wf_start.argtypes = [c.c_ssize_t, c.c_size_t]
+                        candidate.wf_start.restype = c.c_int
+                        if hasattr(candidate, "wf_stop"):
+                            candidate.wf_stop.argtypes = []
+                            candidate.wf_stop.restype = None
+                        for name in ("wf_chord", "wf_watch_mouse", "wf_uia_focus", "wf_quick"):
+                            if not hasattr(candidate, name):  # an older DLL without the quick tap
+                                continue
+                            getattr(candidate, name).argtypes = [c.c_int]
+                            getattr(candidate, name).restype = None
+                        candidate.wf_idle_ms.restype = c.c_uint64
+                        for name in ("wf_keys", "wf_mouse", "wf_escapes"):
+                            getattr(candidate, name).restype = c.c_uint32
+                        lib = candidate
+                        break
+                    except (OSError, AttributeError):
                         continue
-                    getattr(lib, name).argtypes = [c.c_int]
-                    getattr(lib, name).restype = None
-                lib.wf_idle_ms.restype = c.c_uint64
-                for name in ("wf_keys", "wf_mouse", "wf_escapes"):
-                    getattr(lib, name).restype = c.c_uint32
-                break
-    _lib.append(lib)
-    return lib
+        _lib.append(lib)
+        return lib

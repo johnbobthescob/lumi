@@ -58,6 +58,7 @@ def atomic_write(path, data):
 
 class _Server(ThreadingHTTPServer):
     allow_reuse_address = False
+    daemon_threads = True
 
     def server_bind(self):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -123,6 +124,7 @@ class API:
         self.server = None
         self.port = None
         self.token = None
+        self._lock = threading.Lock()
 
     def route(self, method, path_or_prefix, handler):
         """A trailing slash matches a prefix. Exact paths win."""
@@ -137,39 +139,43 @@ class API:
 
     def start(self, port=None):
         """Reuse the last port when possible so installed hooks keep working."""
-        if self.server:
-            return self.port
-        try:
-            saved = settings()
-        except (OSError, ValueError):
-            saved = {"port": PORT, "token": secrets.token_hex(32)}
-        first = saved["port"] if port is None else port
-        for candidate in range(first, min(first + 32, 65536)):
+        with self._lock:
+            if self.server:
+                return self.port
             try:
-                server = _Server((HOST, candidate), _Handler)
-                break
-            except OSError:
-                if candidate == min(first + 31, 65535):
-                    raise
-        else:
-            raise ValueError("Invalid port")
-        server.app = self
-        self.port, self.token = server.server_port, saved["token"]
-        try:
-            atomic_write(header_path(), f"{HEADER}: {self.token}\n".encode())
-            data = json.dumps({"port": self.port, "token": self.token})
-            atomic_write(folder() / "api.json", data.encode())
-            self.thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
-            self.thread.start()
-            self.server = server
-            return self.port
-        except Exception:
-            server.server_close()
-            raise
+                saved = settings()
+            except (OSError, ValueError):
+                saved = {"port": PORT, "token": secrets.token_hex(32)}
+            first = saved["port"] if port is None else port
+            for candidate in range(first, min(first + 32, 65536)):
+                try:
+                    server = _Server((HOST, candidate), _Handler)
+                    break
+                except OSError:
+                    if candidate == min(first + 31, 65535):
+                        raise
+            else:
+                raise ValueError("Invalid port")
+            server.app = self
+            self.port, self.token = server.server_port, saved["token"]
+            try:
+                atomic_write(header_path(), f"{HEADER}: {self.token}\n".encode())
+                data = json.dumps({"port": self.port, "token": self.token})
+                atomic_write(folder() / "api.json", data.encode())
+                self.thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+                self.thread.start()
+                self.server = server
+                return self.port
+            except Exception:
+                server.server_close()
+                raise
 
     def stop(self):
-        if self.server:
-            self.server.shutdown()
-            self.server.server_close()
-            self.thread.join()
-            self.server = None
+        with self._lock:
+            server, self.server = self.server, None
+            thread = getattr(self, "thread", None)
+        if server:
+            server.shutdown()
+            server.server_close()
+            if thread:
+                thread.join(timeout=2)

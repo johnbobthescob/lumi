@@ -455,10 +455,28 @@ class Desktop:
             return self.find(view, act.text)
         if act.verb == "go":
             hwnd, _ = self.foreground()
+
+            def _in_address_bar():
+                try:
+                    focused = win.auto.GetFocusedControl()
+                    return focused is None or focused.ControlType in (
+                        win.auto.ControlType.EditControl,
+                        win.auto.ControlType.ComboBoxControl,
+                    )
+                except (OSError, COMError):
+                    return True
+
             press("ctrl+l")
-            stop.wait(0.09)
+            stop.wait(0.14)
+            # Some web apps intercept Ctrl+L, or a preceding Ctrl+T tab was still opening.
+            # Fall back to Alt+D if focus did not land in an editable address bar.
+            if not _in_address_bar():
+                press("alt+d")
+                stop.wait(0.14)
+                if not _in_address_bar():
+                    raise RuntimeError("Couldn't focus the browser's address bar. Try clicking it first.")
             type_line(act.text, stop, hwnd)
-            stop.wait(0.04)
+            stop.wait(0.06)
             press("enter")
             return ""
         if act.verb == "type":
@@ -468,6 +486,8 @@ class Desktop:
             if "win" not in act.text.split("+"):
                 self.foreground()
             press(act.text)
+            if act.text in ("ctrl+t", "ctrl+l", "ctrl+n", "ctrl+shift+n", "ctrl+k", "ctrl+f", "alt+d", "f6"):
+                stop.wait(0.15)
             return ""
         if act.verb == "keys":
             hwnd, _ = self.foreground()

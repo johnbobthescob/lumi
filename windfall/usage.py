@@ -282,8 +282,15 @@ class Meter:
             with self._lock:
                 self._pending.append((time.time(), thread, _model(model), total, last))
 
-    def refresh(self):
-        """Schedule one scan, coalescing concurrent requests."""
+    def refresh(self, wait=False):
+        """Schedule one scan, coalescing concurrent requests. With wait=True, wait for it to finish."""
+        if wait:
+            if self._busy.acquire(blocking=False):
+                self._run()
+            else:
+                with self._busy:
+                    pass
+            return
         if self._busy.acquire(blocking=False):
             threading.Thread(target=self._run, daemon=True, name="Usage").start()
 
@@ -320,7 +327,11 @@ class Meter:
         events = []
         for home, folder, pattern in roots:
             root = Path(home).expanduser() / folder
-            for path in root.rglob(pattern):
+            try:
+                candidates = list(root.rglob(pattern)) if root.is_dir() else []
+            except OSError:
+                candidates = []
+            for path in candidates:
                 try:
                     if path.is_symlink() or not path.is_file():
                         continue

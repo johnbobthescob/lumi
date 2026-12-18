@@ -22,8 +22,11 @@ while Windfall is busy.
 import datetime as dt
 import json
 import re
+import threading
 
 from . import memory
+
+_lock = threading.RLock()
 
 HOURLY, TWO_HOURS, SCHEDULED, OFF = "Hourly", "Every 2 hours", "Scheduled only", "Off"
 CHOICES = (HOURLY, TWO_HOURS, SCHEDULED, OFF)
@@ -104,7 +107,10 @@ def parse(text):
             continue
         m = _TIMED.match(line)
         if m:
-            day = dt.date.fromisoformat(m[1]) if m[1] else None
+            try:
+                day = dt.date.fromisoformat(m[1]) if m[1] else None
+            except ValueError:
+                continue
             what = m[5].strip()
             timed.append((line, day, dt.time(int(m[2]), int(m[3])), not day or bool(m[4]), what))
         elif line[1:].strip():
@@ -131,9 +137,10 @@ def add_watch(what, at="", daily=False, now=None):
             if dt.datetime.combine(day, clock) <= now:
                 day += dt.timedelta(days=1)  # "at 9" said at 10 means tomorrow
             line = f"- {day} {clock:%H:%M}: {what}"
-    text = read_watch()
-    if line not in text.splitlines():
-        write_watch(text.rstrip() + "\n" + line)
+    with _lock:
+        text = read_watch()
+        if line not in text.splitlines():
+            write_watch(text.rstrip() + "\n" + line)
     return line[2:]
 
 
@@ -201,26 +208,27 @@ def moment(now, choice, idle, busy, window, quiet_mode, activity=None, state=Non
     """
     if choice == OFF or busy or idle > AWAY or quiet_mode or MEETING.search(window or ""):
         return ""
-    state = _state() if state is None else state
-    _, timed = parse(read_watch())
-    if due_items(now, timed, state.get("fired", {})):
-        return "scheduled"
-    minutes = INTERVAL.get(choice)
-    if not minutes or now.hour >= QUIET[0] or now.hour < QUIET[1]:
-        return ""
-    last = _time(state.get("checked"))
-    if last is None:
-        # The first check comes one interval after Windfall first runs.
-        state["checked"] = now.isoformat(timespec="seconds")
-        _save(state)
-        return ""
-    if now - last < dt.timedelta(minutes=minutes):
-        return ""
-    if state.get("checks", {}).get(str(now.date()), 0) >= MAX_CHECKS:
-        return ""
-    if activity is not None and not activity.apps_since(last):
-        return ""  # they weren't here since the last look: nothing new to see
-    return "check"
+    with _lock:
+        state = _state() if state is None else state
+        _, timed = parse(read_watch())
+        if due_items(now, timed, state.get("fired", {})):
+            return "scheduled"
+        minutes = INTERVAL.get(choice)
+        if not minutes or now.hour >= QUIET[0] or now.hour < QUIET[1]:
+            return ""
+        last = _time(state.get("checked"))
+        if last is None:
+            # The first check comes one interval after Windfall first runs.
+            state["checked"] = now.isoformat(timespec="seconds")
+            _save(state)
+            return ""
+        if now - last < dt.timedelta(minutes=minutes):
+            return ""
+        if state.get("checks", {}).get(str(now.date()), 0) >= MAX_CHECKS:
+            return ""
+        if activity is not None and not activity.apps_since(last):
+            return ""  # they weren't here since the last look: nothing new to see
+        return "check"
 
 
 def _time(value):
@@ -272,24 +280,25 @@ def reply(answer):
 
 def checked(now, due, message, state=None):
     """Record a check-in: when, what it said, and which scheduled items it covered."""
-    state = _state() if state is None else state
-    state["checked"] = now.isoformat(timespec="seconds")
-    if not due:
-        checks = {k: v for k, v in state.get("checks", {}).items() if k == str(now.date())}
-        checks[str(now.date())] = checks.get(str(now.date()), 0) + 1
-        state["checks"] = checks
-    fired = state.get("fired", {})
-    for line in due:
-        fired[line] = str(now.date())
-    if message:
-        state["said"] = (state.get("said", []) + [f"{now:%a %H:%M} {message}"])[-8:]
-    _, timed = parse(read_watch())
-    lines = {line for line, *_ in timed}
-    state["fired"] = {k: v for k, v in fired.items() if k in lines}
-    _save(state)
-    once = [line for line, day, _, daily, _ in timed if line in due and not daily]
-    if once:
-        # One-time items are done once they've run.
-        text = read_watch()
-        write_watch("\n".join(l for l in text.splitlines() if l.strip() not in once))
-    return state
+    with _lock:
+        state = _state() if state is None else state
+        state["checked"] = now.isoformat(timespec="seconds")
+        if not due:
+            checks = {k: v for k, v in state.get("checks", {}).items() if k == str(now.date())}
+            checks[str(now.date())] = checks.get(str(now.date()), 0) + 1
+            state["checks"] = checks
+        fired = state.get("fired", {})
+        for line in due:
+            fired[line] = str(now.date())
+        if message:
+            state["said"] = (state.get("said", []) + [f"{now:%a %H:%M} {message}"])[-8:]
+        _, timed = parse(read_watch())
+        lines = {line for line, *_ in timed}
+        state["fired"] = {k: v for k, v in fired.items() if k in lines}
+        _save(state)
+        once = [line for line, day, _, daily, _ in timed if line in due and not daily]
+        if once:
+            # One-time items are done once they've run.
+            text = read_watch()
+            write_watch("\n".join(l for l in text.splitlines() if l.strip() not in once))
+        return state

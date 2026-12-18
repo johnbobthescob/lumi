@@ -512,6 +512,11 @@ class Window(Drive, Live, Extras, QWidget):
             self.caps.clear()
         if self.hotkey:
             win.user.UnregisterHotKey(int(self.winId()), 78)
+        from . import native
+
+        lib = native.hooks()
+        if lib and hasattr(lib, "wf_stop"):
+            lib.wf_stop()
         event.accept()
         QApplication.quit()
 
@@ -1283,9 +1288,8 @@ class Window(Drive, Live, Extras, QWidget):
         self.stop_steering()
         self.next_voice = None
         self.lanes.set()
-        for lane in self.lanes.active.values():
+        for lane in self.lanes.clear():
             self.lane_finished(lane.task, None, None, True)
-        self.lanes.active.clear()
         self.release_hud()
         self.consent.clear()
         self.pause_voice()

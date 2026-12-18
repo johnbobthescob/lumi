@@ -76,7 +76,8 @@ pub fn read(
             return None;
         }
         dib.old = SelectObject(dib.mem, dib.bmp);
-        if dib.old.is_null() {
+        if dib.old.is_null() || dib.old == (-1isize as HGDIOBJ) {
+            dib.old = null_mut();
             return None;
         }
         let ok = match source {

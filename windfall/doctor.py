@@ -483,3 +483,18 @@ class DoctorWindow(QDialog):
     def copy_report(self):
         QApplication.clipboard().setText(report(self._ordered()))
 
+    def _cleanup(self):
+        self.timer.stop()
+        if self.fixture is not None:
+            self.fixture.close()
+            self.fixture.deleteLater()
+            self.fixture = None
+
+    def done(self, result):
+        self._cleanup()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._cleanup()
+        super().closeEvent(event)
+

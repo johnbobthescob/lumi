@@ -75,23 +75,23 @@ class Browser:
 
     # -- process and tabs ------------------------------------------------------
 
-    def http(self, path, method="GET"):
+    def alive(self, timeout=3):
+        if not self.port:
+            return False
+        try:
+            self.http("/json/version", timeout=timeout)
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def http(self, path, method="GET", timeout=3):
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method)
-        with urllib.request.urlopen(request, timeout=3) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read()
         try:
             return json.loads(body)
         except ValueError:
             return body.decode("utf-8", "replace")  # /json/activate and /json/close answer in plain text
-
-    def alive(self):
-        if not self.port:
-            return False
-        try:
-            self.http("/json/version")
-            return True
-        except (OSError, ValueError):
-            return False
 
     def start(self, rect=None, stop=None):
         """Reuse Windfall's browser if it's open, else start it (on `rect`, physical pixels)."""
@@ -101,13 +101,22 @@ class Browser:
                 self.port = int(marker.read_text().split()[0])
             except (OSError, ValueError, IndexError):
                 self.port = None
-        if self.alive():
+        if self.alive(timeout=5):
             if not self.pid:
                 try:
                     self.pid = int((self.profile / "windfall.pid").read_text())
                 except (OSError, ValueError):
                     self.pid = None
             return False
+        # Re-check with a fresh port read before unlinking DevToolsActivePort so a transiently
+        # busy existing instance doesn't lose its port file when Chromium exits immediately.
+        if marker.exists():
+            try:
+                self.port = int(marker.read_text().split()[0])
+            except (OSError, ValueError, IndexError):
+                self.port = None
+            if self.alive(timeout=5):
+                return False
         self.profile.mkdir(parents=True, exist_ok=True)
         marker.unlink(missing_ok=True)
         args = [
@@ -145,6 +154,8 @@ class Browser:
                     return True
             except (OSError, ValueError, IndexError):
                 pass
+            if self.proc.poll() is not None and time.monotonic() - began > 1.5:
+                break
             time.sleep(0.1)
         raise RuntimeError("Windfall's browser didn't start. Close it and try again.")
 
@@ -158,9 +169,12 @@ class Browser:
         found = []
 
         def collect(h, _):
-            if (win32gui.IsWindowVisible(h) and win32gui.GetClassName(h) == "Chrome_WidgetWin_1"
-                    and win32gui.GetWindowText(h) and win32process.GetWindowThreadProcessId(h)[1] == self.pid):
-                found.append(h)
+            try:
+                if (win32gui.IsWindowVisible(h) and win32gui.GetClassName(h) == "Chrome_WidgetWin_1"
+                        and win32gui.GetWindowText(h) and win32process.GetWindowThreadProcessId(h)[1] == self.pid):
+                    found.append(h)
+            except win32gui.error:
+                pass
 
         for _ in range(30):
             win32gui.EnumWindows(collect, None)
@@ -182,7 +196,10 @@ class Browser:
         from websockets.sync.client import connect
 
         if self.ws:
-            self.ws.close()
+            try:
+                self.ws.close()
+            finally:
+                self.ws = None
         self.dev = None
         self.tab = tab
         self.ws = connect(tab["webSocketDebuggerUrl"], max_size=None, open_timeout=5, origin=None)
@@ -221,8 +238,13 @@ class Browser:
         if not self.tab:
             return
         closing = self.tab["id"]
-        self.ws.close()
-        self.ws = self.tab = self.dev = None
+        ws, self.ws = self.ws, None
+        self.tab = self.dev = None
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:  # noqa: BLE001, S110 - socket may already be closed
+                pass
         self.http(f"/json/close/{closing}")
 
     def close(self):
@@ -248,7 +270,10 @@ class Browser:
                     raise TimeoutError
                 message = json.loads(self.ws.recv(timeout=left))
                 if self.dev and "method" in message:
-                    self.dev.event(message["method"], message.get("params", {}))
+                    try:
+                        self.dev.event(message["method"], message.get("params", {}))
+                    except (KeyError, TypeError, ValueError):
+                        pass
                 if message.get("id") == ident:
                     break
         except TimeoutError:
@@ -301,7 +326,11 @@ KEY_CODES = {
     "backspace": (8, "Backspace", ""), "delete": (46, "Delete", ""), "home": (36, "Home", ""), "end": (35, "End", ""),
     "pageup": (33, "PageUp", ""), "pagedown": (34, "PageDown", ""), "up": (38, "ArrowUp", ""),
     "down": (40, "ArrowDown", ""), "left": (37, "ArrowLeft", ""), "right": (39, "ArrowRight", ""),
-    "insert": (45, "Insert", ""), **{f"f{i}": (111 + i, f"F{i}", "") for i in range(1, 13)},
+    "insert": (45, "Insert", ""),
+    "=": (0xBB, "=", "="), "-": (0xBD, "-", "-"), "[": (0xDB, "[", "["), "]": (0xDD, "]", "]"),
+    ";": (0xBA, ";", ";"), "'": (0xDE, "'", "'"), ",": (0xBC, ",", ","), ".": (0xBE, ".", "."),
+    "/": (0xBF, "/", "/"), "\\": (0xDC, "\\", "\\"), "`": (0xC0, "`", "`"),
+    **{f"f{i}": (111 + i, f"F{i}", "") for i in range(1, 13)},
 }
 MODIFIER_BITS = {"alt": 1, "ctrl": 2, "win": 4, "shift": 8}
 
@@ -333,8 +362,9 @@ class BrowserWindows:
             return browser
 
     def claim(self, target, lane):
-        if not target or self.owners.setdefault(target, lane) != lane:
-            raise RuntimeError("That tab isn't in this window.")
+        with self.lock:
+            if not target or self.owners.setdefault(target, lane) != lane:
+                raise RuntimeError("That tab isn't in this window.")
 
 
 class BrowserDesk:
@@ -362,21 +392,26 @@ class BrowserDesk:
     def tabs(self):
         tabs = self.browser.tabs()
         # A link may open a child page. Never infer ownership from list order.
-        owners = self.windows.owners
-        for tab in tabs:
-            if owners.get(tab.get("openerId")) == self.lane:
-                owners.setdefault(tab["id"], self.lane)
-        return [t for t in tabs if owners.get(t["id"]) == self.lane]
+        with self.windows.lock:
+            owners = self.windows.owners
+            for tab in tabs:
+                if owners.get(tab.get("openerId")) == self.lane:
+                    owners.setdefault(tab["id"], self.lane)
+            return [t for t in tabs if owners.get(t["id"]) == self.lane]
 
-    def select(self, tab, switch=False):
-        if self.windows.owners.get(tab["id"]) != self.lane:
-            raise RuntimeError("That tab isn't in this window.")
+    def select(self, tab, switch=False, remember=True):
+        with self.windows.lock:
+            if self.windows.owners.get(tab["id"]) != self.lane:
+                raise RuntimeError("That tab isn't in this window.")
+            preview = self.windows.previews.get(tab["id"])
         if switch:
             self.browser.switch(tab)
         else:
             self.browser.attach(tab)
-        self.target = self.windows.selected[self.lane] = tab["id"]
-        preview = self.windows.previews.get(self.target)
+        self.target = tab["id"]
+        if remember:
+            with self.windows.lock:
+                self.windows.selected[self.lane] = tab["id"]
         if preview and self.browser.dev:
             self.browser.dev.preview_url = preview[0]
             if tab.get("url") == preview[0]:
@@ -387,18 +422,19 @@ class BrowserDesk:
     def resume(self):
         owned = self.tabs()
         if owned:
-            last = self.windows.selected.get(self.lane)
+            with self.windows.lock:
+                last = self.windows.selected.get(self.lane)
             self.select(next((t for t in owned if t["id"] == last), owned[0]))
         else:
             self.open_target(self.browser.new_window())
 
-    def open_target(self, target):
+    def open_target(self, target, remember=True):
         # /json/list may lag behind createTarget. Never substitute another tab.
         self.windows.claim(target, self.lane)
         for _ in range(20):
             tab = next((t for t in self.tabs() if t["id"] == target), None)
             if tab:
-                self.select(tab)
+                self.select(tab, remember=remember)
                 return
             time.sleep(0.05)
         raise RuntimeError("The new browser tab didn't appear.")
@@ -414,8 +450,12 @@ class BrowserDesk:
             if not url:
                 raise RuntimeError("Missing index.html.")
             target = self.browser.new_window()
-            self.windows.previews[target] = (url, job)
-            self.open_target(target)
+            with self.windows.lock:
+                self.windows.previews[target] = (url, job)
+            # Only remember as selected if the lane has no active tab yet.
+            with self.windows.lock:
+                remember = self.lane not in self.windows.selected
+            self.open_target(target, remember=remember)
             # Subscribe before navigation so fast scripts can't fail before Runtime.enable.
             if self.browser.dev:
                 self.browser.dev.navigate(url)
@@ -503,7 +543,9 @@ class BrowserDesk:
             return "now on that tab"
         if act.verb == "go":
             url = act.text if "://" in act.text else "https://" + act.text
-            b.call("Page.navigate", url=url)
+            reply = b.call("Page.navigate", url=url) or {}
+            if reply.get("errorText"):
+                raise RuntimeError(f"Navigation failed ({reply['errorText']}).")
             self.password_tabs.discard(self.target)
             return ""
         if act.verb == "type":
@@ -518,7 +560,7 @@ class BrowserDesk:
             return ""
         x, y = view.position(act.point)
         self.show_pointer(x, y, act.verb)
-        self.glide_to(x, y)
+        self.glide_to(x, y, stop=stop)
         if act.verb == "move":
             return ""
         if act.verb == "scroll":
@@ -527,10 +569,18 @@ class BrowserDesk:
         if act.verb == "drag":
             x2, y2 = view.position(act.end)
             b.mouse("mousePressed", x, y, "left", 1)
-            for i in range(1, 9):
-                b.mouse("mouseMoved", x + (x2 - x) * i / 8, y + (y2 - y) * i / 8, "left", buttons=1)
-                stop.wait(0.01)
-            b.mouse("mouseReleased", x2, y2, "left", 1)
+            end_x, end_y = x, y
+            try:
+                for i in range(1, 9):
+                    check(stop)
+                    end_x, end_y = x + (x2 - x) * i / 8, y + (y2 - y) * i / 8
+                    b.mouse("mouseMoved", end_x, end_y, "left", buttons=1)
+                    stop.wait(0.01)
+            finally:
+                try:
+                    b.mouse("mouseReleased", end_x, end_y, "left", 1)
+                except RuntimeError:
+                    pass
             return ""
         button = "right" if act.verb == "right" else "left"
         for clicks in (1, 2) if act.verb == "double" else (1,):
@@ -538,16 +588,21 @@ class BrowserDesk:
             b.mouse("mouseReleased", x, y, button, clicks)
         return ""
 
-    def glide_to(self, x, y, steps=6):
+    def glide_to(self, x, y, steps=6, stop=None):
         """Move its cursor in small steps, like a hand would, not in one jump."""
         b = self.browser
         if self.last:
             lx, ly = self.last
             for i in range(1, steps):
+                if stop is not None:
+                    check(stop)
                 t = i / steps
                 t = t * t * (3 - 2 * t)
                 b.mouse("mouseMoved", lx + (x - lx) * t, ly + (y - ly) * t)
-                time.sleep(0.012)
+                if stop is not None:
+                    stop.wait(0.012)
+                else:
+                    time.sleep(0.012)
         b.mouse("mouseMoved", x, y)
         self.last = (x, y)
 
@@ -607,7 +662,8 @@ class BrowserDesk:
             # Keep a blank replacement so closing the last tab can't exit Brave.
             replacement = b.new_tab() if len(self.tabs()) == 1 else None
             b.close_tab()
-            self.windows.owners[self.target] = None  # /json/list can lag behind a close
+            with self.windows.lock:
+                self.windows.owners[self.target] = None  # /json/list can lag behind a close
             if replacement:
                 self.open_target(replacement)
             else:
@@ -626,8 +682,9 @@ class BrowserDesk:
             if last in KEY_CODES:
                 code, key, text = KEY_CODES[last]
             elif len(last) == 1:
-                code, key = ord(last.upper()), last
+                code = ord(last.upper())
                 text = last.upper() if "shift" in mods else last
+                key = text
             else:
                 return
             typed = text if not bits & 7 else ""  # ctrl/alt/win shortcuts type nothing

@@ -21,7 +21,11 @@ import datetime as dt
 import json
 import os
 import re
+import tempfile
+import threading
 from pathlib import Path
+
+_lock = threading.RLock()
 
 MAX_ME = 2000  # characters of me.md the model sees every chat
 MAX_LINE = 160  # characters each of the request and the reply keep in a day note
@@ -74,9 +78,13 @@ def _clean(text, limit):
 
 def _write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".tmp") as f:
+        tmp = Path(f.name)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def read_me():

@@ -159,8 +159,14 @@ def _drain(stream, tail):
 def _send(stream, data):
     with stream:
         try:
-            stream.write(data)
-        except BrokenPipeError:
+            view = memoryview(data)
+            written = 0
+            while written < len(view):
+                n = stream.write(view[written:])
+                if not n:
+                    break
+                written += n
+        except OSError:
             pass
 
 
@@ -258,7 +264,7 @@ class Builder:
         with self._lock:
             if self._closed:
                 raise ValueError("Windfall is closing.")
-            if name == "":
+            if not name:
                 name = next((j.project for j in reversed(self._jobs.values()) if j.lane == lane), "")
             project = slug(name)
             old = self._jobs.get(project)
@@ -307,8 +313,8 @@ class Builder:
             if job.stop.is_set():
                 state, summary = "cancelled", "Stopped by the user."
             job.state, job.summary, job.finished = state, short(summary, 300), time.time()
-            self._report(job)
             closed = self._closed
+        self._report(job)
         if not closed:
             self.finished(job)
 

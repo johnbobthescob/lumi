@@ -78,12 +78,19 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
             }
             if msg == WM_KEYDOWN {
                 if CAPS_HELD.load(SeqCst) {
-                    return 1;
+                    if down(VK_SHIFT) {
+                        return 1;
+                    }
+                    // WM_KEYUP was lost across UAC/lock screen; clear stuck state.
+                    CAPS_HELD.store(false, SeqCst);
                 }
                 if down(VK_SHIFT) && ![VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().any(|&vk| down(vk)) {
-                    CAPS_HELD.store(true, SeqCst);
-                    PostMessageW(WINDOW.load(SeqCst) as HWND, WM_HOTKEY, CHORD_ID, 0);
-                    return 1;
+                    let hwnd = WINDOW.load(SeqCst);
+                    if hwnd != 0 {
+                        CAPS_HELD.store(true, SeqCst);
+                        PostMessageW(hwnd as HWND, WM_HOTKEY, CHORD_ID, 0);
+                        return 1;
+                    }
                 }
             }
         }
@@ -95,13 +102,21 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                 let escape = k.vkCode == VK_ESCAPE;
                 let from_focus = UIA_FOCUS.load(SeqCst) && k.flags & LLKHF_INJECTED != 0 && !escape;
                 if !escape && !from_focus {
-                    KEYS.fetch_add(1, SeqCst);
+                    // Store timestamp BEFORE incrementing counter so readers never see a stale LAST_INPUT.
                     LAST_INPUT.store(now(), SeqCst);
+                    KEYS.fetch_add(1, SeqCst);
                 }
-                if escape && !ESC_DOWN.swap(true, SeqCst) {
+                if escape {
                     let t = now();
-                    if t.saturating_sub(LAST_ESC.swap(t, SeqCst)) < 1000 {
-                        ESCAPES.fetch_add(1, SeqCst);
+                    let prev = LAST_ESC.load(SeqCst);
+                    // Expire stuck ESC_DOWN if WM_KEYUP was lost across UAC/lock screen.
+                    if ESC_DOWN.load(SeqCst) && t.saturating_sub(prev) >= 1000 {
+                        ESC_DOWN.store(false, SeqCst);
+                    }
+                    if !ESC_DOWN.swap(true, SeqCst) {
+                        if t.saturating_sub(LAST_ESC.swap(t, SeqCst)) < 1000 {
+                            ESCAPES.fetch_add(1, SeqCst);
+                        }
                     }
                 }
             } else if releasing && k.vkCode == VK_ESCAPE {
@@ -142,7 +157,10 @@ unsafe fn quick_tap(vk: u32, pressing: bool, releasing: bool) {
     let last = LAST_TAP.swap(t, SeqCst);
     if last != 0 && t.saturating_sub(last) <= DOUBLE_MS {
         LAST_TAP.store(0, SeqCst);
-        PostMessageW(WINDOW.load(SeqCst) as HWND, WM_HOTKEY, QUICK_ID, 0);
+        let hwnd = WINDOW.load(SeqCst);
+        if hwnd != 0 {
+            PostMessageW(hwnd as HWND, WM_HOTKEY, QUICK_ID, 0);
+        }
     }
 }
 
@@ -155,8 +173,8 @@ unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
         );
         if counted && m.dwExtraInfo != TAG.load(SeqCst) {
-            MOUSE.fetch_add(1, SeqCst);
             LAST_INPUT.store(now(), SeqCst);
+            MOUSE.fetch_add(1, SeqCst);
         }
     }
     CallNextHookEx(std::ptr::null_mut(), code, msg, data)
@@ -186,8 +204,13 @@ pub extern "C" fn wf_start(window: isize, tag: usize) -> i32 {
     }
     TAG.store(tag, SeqCst);
     let mut slot = THREAD.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.is_some() {
-        return 1;
+    if let Some((_, handle)) = slot.as_ref() {
+        if !handle.is_finished() {
+            return 1;
+        }
+    }
+    if let Some((_, handle)) = slot.take() {
+        let _ = handle.join();
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = std::thread::spawn(move || unsafe {

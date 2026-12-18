@@ -125,6 +125,11 @@ def start(task_id):
     return _change(task_id, ("queued",), "running")
 
 
+def requeue(task_id):
+    """Return a claimed task to queued if launch was aborted before running."""
+    return _change(task_id, ("running",), "queued")
+
+
 def complete(task_id, ok=True):
     return _change(task_id, ("running",), "done" if ok else "failed")
 

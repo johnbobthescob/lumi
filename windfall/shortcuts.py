@@ -65,13 +65,16 @@ class Interrupt:
 
     def clear(self):
         for handle in self.hooks:
-            user.UnhookWindowsHookEx(handle)
+            if handle:
+                user.UnhookWindowsHookEx(handle)
         self.hooks.clear()
         self.procs.clear()
         if self.watching:
             self.watching.set()
             self.watching = None
-            native.hooks().wf_watch_mouse(0)
+            lib = native.hooks()
+            if lib:
+                lib.wf_watch_mouse(0)
 
     def arm(self, stop, takeover=False, soft=False):
         """Esc twice always stops. With takeover, other input stops the task,
@@ -157,7 +160,7 @@ class Interrupt:
                 if (now_keys, now_mouse) == (keys, mouse):
                     continue
                 if soft:
-                    PHYSICAL[0] = time.monotonic() - lib.wf_idle_ms() / 1000
+                    PHYSICAL[0] = max(PHYSICAL[0], time.monotonic() - lib.wf_idle_ms() / 1000)
                     keys, mouse = now_keys, now_mouse
                 else:
                     self.cause = "Keyboard" if now_keys != keys else "Mouse"

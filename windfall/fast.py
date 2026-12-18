@@ -85,15 +85,17 @@ class _Array(c.Structure):
     ]
 
 
+_PYCAPSULE_GET_POINTER = c.pythonapi.PyCapsule_GetPointer
+_PYCAPSULE_GET_POINTER.argtypes = [c.py_object, c.c_char_p]
+_PYCAPSULE_GET_POINTER.restype = _PTR
+
+
 def _rgbx(image):
     """(pointer, keepalive) to w*h*4 RGBX bytes; keepalive must outlive the call."""
     try:
         schema, array = image.__arrow_c_array__()
-        pointer = c.pythonapi.PyCapsule_GetPointer
-        pointer.argtypes = [c.py_object, c.c_char_p]
-        pointer.restype = _PTR
-        fmt = c.c_char_p.from_address(pointer(schema, b"arrow_schema")).value
-        root = _Array.from_address(pointer(array, b"arrow_array"))
+        fmt = c.c_char_p.from_address(_PYCAPSULE_GET_POINTER(schema, b"arrow_schema")).value
+        root = _Array.from_address(_PYCAPSULE_GET_POINTER(array, b"arrow_array"))
         count = image.width * image.height
         if fmt == b"+w:4" and root.length == count and root.children_count == 1 and not root.offset:
             child = _Array.from_address(root.children[0])

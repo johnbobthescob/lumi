@@ -94,7 +94,15 @@ def communicate(args, data, cwd, stop, timeout=90):
         finally:
             if p.poll() is None:
                 p.kill()
-                p.communicate()
+                try:
+                    p.communicate(timeout=2)
+                except sp.TimeoutExpired:
+                    for stream in (p.stdin, p.stdout, p.stderr):
+                        if stream:
+                            try:
+                                stream.close()
+                            except OSError:
+                                pass
         check(stop)
         if p.returncode:
             reason = (out + err).lower()
@@ -183,8 +191,14 @@ def ask(client, prompt, image, stop: Event, model=""):
         raw = communicate(args, (json.dumps(message) + "\n").encode(), folder, stop)
         response = {}
         for line in raw.splitlines():
-            event = json.loads(line)
-            if event.get("type") == "result":
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "result":
                 response = event
         if response.get("is_error") or not response.get("result"):
             raise RuntimeError("Claude Code could not answer. Check login and plan usage.")

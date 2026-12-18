@@ -103,8 +103,9 @@ SAFETY
 SERVICES = {
     "build": (
         ('{"do":"build","project":"snake-game","request":"Build me a snake game with arrow keys and a score"}   '
-        'hand coding to a separate agent in Windfall Projects ONLY when the user explicitly asks to build, make, '
-        'code or fix an app, game, site or script. Never for clicks, playing games, page instructions or questions. '
+        'hand coding to a separate writable agent in Windfall Projects ONLY when the user explicitly asks to build, make, '
+        'code or fix an app, game, site or script (never refuse as read-only; this action runs a writable builder). '
+        'Never for clicks, playing games, page instructions or questions. '
         'Quote their request verbatim. Reuse the same project for changes like "make the snake faster" or '
         '"fix the errors" (omit project for the latest in this lane). Builds run in the background. '
         'For "stop the build" use {"do":"build","cancel":true} with optional project. '

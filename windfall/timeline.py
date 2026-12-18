@@ -389,9 +389,10 @@ class _Reader:
                     self.busy.release()
                     done.set()
                     del job, window, result
-        except (comtypes.COMError, OSError, AttributeError) as exc:
+        except Exception as exc:  # noqa: BLE001 - never die silently without clearing ready
             log.warning("Timeline UI Automation unavailable (%s)", type(exc).__name__)
         finally:
+            self.ready.clear()
             client = None
             comtypes.CoUninitialize()
 
@@ -405,7 +406,7 @@ class _Reader:
 
     def read(self, window, clipboard=False):
         deadline = time.monotonic() + 0.2
-        if not self.ready.is_set() or not self.busy.acquire(False):
+        if not self.ready.is_set() or (self.thread and not self.thread.is_alive()) or not self.busy.acquire(False):
             return None
         result, done = [], threading.Event()
         self.jobs.put((window, clipboard, deadline - 0.04, result, done))
@@ -517,7 +518,18 @@ class _Windows:
         import win32clipboard as cb
         import win32process
 
-        cb.OpenClipboard()
+        opened = False
+        for attempt in range(5):
+            try:
+                cb.OpenClipboard()
+                opened = True
+                break
+            except cb.error:
+                if attempt == 4:
+                    return None
+                time.sleep(0.015)
+        if not opened:
+            return None
         try:
             owner = cb.GetClipboardOwner()
             if (
@@ -546,6 +558,13 @@ class Timeline:
         self.ready = threading.Event()
 
     def start(self, excluded=(), source=None):
+        previous = None
+        with self.lock:
+            if self.source is not None:
+                return
+            previous = self.thread
+        if previous is not None and previous.is_alive():
+            previous.join(timeout=2)
         with self.lock:
             if self.source is not None:
                 return
@@ -566,6 +585,9 @@ class Timeline:
             if self.source:
                 self.source.wake()
                 self.source = None
+            thread = self.thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2)
 
     def pause(self, value):
         with self.lock:

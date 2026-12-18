@@ -23,7 +23,7 @@ from .log import log
 IDLE = 300
 QUIET = "QUIET"
 _DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 _PREFIX = "- [Windfall] "
 _FIELDS = {"title", "schedule", "enabled", "output", "context", "quiet_ok", "max_chars"}
 _STARTERS = (
@@ -164,21 +164,25 @@ def _slug(title):
 
 def seed():
     """Install disabled examples once. Deleted examples stay deleted."""
-    root = _local(folder())
-    root.mkdir(parents=True, exist_ok=True)
-    marker = root / ".seeded"
-    if marker.exists():
-        return
-    for title, schedule, output, context, body in _STARTERS:
-        path = _dir(_slug(title))
+    with _LOCK:
+        root = _local(folder())
+        root.mkdir(parents=True, exist_ok=True)
+        marker = root / ".seeded"
+        if marker.exists():
+            return
+        for title, schedule, output, context, body in _STARTERS:
+            path = _dir(_slug(title))
+            try:
+                path.mkdir()
+            except FileExistsError:
+                continue
+            (path / "routine.md").write_text(
+                f"---\ntitle: {title}\nschedule: {schedule}\nenabled: false\noutput: {output}\n"
+                f"context: [{context}]\nquiet_ok: true\nmax_chars: 500\n---\n{body}\n", encoding="utf-8")
         try:
-            path.mkdir()
+            marker.open("x").close()
         except FileExistsError:
-            continue
-        (path / "routine.md").write_text(
-            f"---\ntitle: {title}\nschedule: {schedule}\nenabled: false\noutput: {output}\n"
-            f"context: [{context}]\nquiet_ok: true\nmax_chars: 500\n---\n{body}\n", encoding="utf-8")
-    marker.open("x").close()
+            pass
 
 
 def load():

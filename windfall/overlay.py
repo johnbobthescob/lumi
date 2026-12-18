@@ -77,10 +77,20 @@ class Border(QWidget):
         if self.kind == "Off":
             self.hide()
             return
+        if screen not in QApplication.screens():
+            screen = QApplication.primaryScreen()
+        if screen is None:
+            self.hide()
+            return
         self.setGeometry(screen.geometry())
         self.setMask(QRegion(self.rect()) - QRegion(self.rect().adjusted(18, 18, -18, -18)))
         self.show()
         self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not self.rect().isEmpty():
+            self.setMask(QRegion(self.rect()) - QRegion(self.rect().adjusted(18, 18, -18, -18)))
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -348,6 +358,8 @@ class Pill(QWidget):
         self.arrange()
 
     def mousePressEvent(self, e):
+        if self.passive:
+            return
         if self.compact and e.button() == Qt.LeftButton and self.shell.geometry().contains(e.position().toPoint()):
             self.compact = False  # click the island to see everything
             self.arrange()
@@ -371,11 +383,20 @@ class Pill(QWidget):
         if self.compact and self.isVisible():
             self.position()
 
+    def _screen(self):
+        screens = QApplication.screens()
+        if self.active_screen is not None and self.active_screen in screens:
+            return self.active_screen
+        return QApplication.primaryScreen() or (screens[0] if screens else None)
+
     def position(self, animate=True):
         corner = self.owner.settings.value("corner", "Top middle")
+        primary = QApplication.primaryScreen() or self._screen()
+        if primary is None:
+            return
         if self.compact:
             # Under the webcam: the island lives on your main screen.
-            area = QApplication.primaryScreen().availableGeometry()
+            area = primary.availableGeometry()
             self.island.ensurePolished()  # measure with the stylesheet's font
             metrics = self.island.fontMetrics()
             box_ = metrics.boundingRect(QRect(0, 0, ISLAND_MAX, 2000), Qt.TextWordWrap, self.island.text())
@@ -389,7 +410,8 @@ class Pill(QWidget):
             extra = 18 + self.mark.width() + self.wave.width() + 1 + 3 * self.top.spacing() + 4
             shell = QSize(max(112, width + extra), max(40, height + 20))
         else:
-            area = (QApplication.primaryScreen() if "middle" in corner else self.active_screen).availableGeometry()
+            target_screen = primary if "middle" in corner else (self._screen() or primary)
+            area = target_screen.availableGeometry()
             folded = self.panel.isHidden()
             shell = QSize(
                 (410 if self.owner.driving else 291) if folded else 424,
@@ -416,8 +438,9 @@ class Pill(QWidget):
         fresh = not self.isVisible()
         self.setAttribute(Qt.WA_ShowWithoutActivating, passive)
         self.passive_controls(passive)
-        self.active_screen = screen
-        self.mark.setPixmap(badge(20, (screen or self.screen()).devicePixelRatio()))
+        self.active_screen = screen if screen in QApplication.screens() else self._screen()
+        dpr = self.active_screen.devicePixelRatio() if self.active_screen else 1.0
+        self.mark.setPixmap(badge(20, dpr))
         self.recolor()
         self.panel.show()
         self.position(animate=False)
@@ -459,7 +482,7 @@ class Pill(QWidget):
         self.show_text()
         if self.owner.driving:
             self.takeover.setText("Mic on  ·  Esc ×2" if self.owner.steering else "Esc ×2")
-        self.entry.setEnabled(not busy)
+        self.entry.setEnabled(not busy or bool(getattr(self.owner, "flow_turn", None)))
         self.mic.setEnabled(
             not busy or self.owner.ahead is not None or self.owner.pending_voice is not None
         )
@@ -522,12 +545,17 @@ class Pill(QWidget):
     def reset(self):
         self.lane_text = ""
         self.reply = ""
+        self.busy = False
+        self.passive = False
+        self.compact = True
         self.entries.clear()
         self.last_key = None
         self.previous = ""
         self.chat.clear()
         self.entry.clear()
+        self.entry.setEnabled(True)
         self.chat.hide()
+        self.arrange()
         self.wave.timer.stop()
         self.glider.stop()
         self.fader.stop()

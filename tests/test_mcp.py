@@ -72,7 +72,7 @@ def test_stdio(tmp_path, bridge):
     assert parse["error"]["code"] == -32700
     assert init["result"]["protocolVersion"] == "2025-03-26"
     assert ping["result"] == {}
-    assert len(tools["result"]["tools"]) == 6
+    assert len(tools["result"]["tools"]) == 7
     assert status["result"]["content"][0]["text"] == "ready"
     assert fallback["result"]["protocolVersion"] == mcp.LEGACY[0]
     assert unknown["error"]["code"] == -32601

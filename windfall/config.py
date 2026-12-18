@@ -56,7 +56,7 @@ def _pick(options):
 
 
 def _words(value):
-    return " ".join(re.sub(r"[^a-z0-9#+ ]", " ", str(value).casefold()).split())
+    return " ".join(re.sub(r"[^a-z0-9# ]", " ", str(value).casefold()).split())
 
 
 def _colour(value):

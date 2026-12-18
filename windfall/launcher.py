@@ -24,8 +24,11 @@ BLOCKED = re.compile(
 )
 
 _lock = threading.Lock()
+_refresh_lock = threading.Lock()
 _apps = []
-_loaded = 0.0
+_loaded = None
+_failed_at = None
+FAIL_BACKOFF = 60  # seconds before retrying a failed PowerShell Get-StartApps read
 
 
 def _read():
@@ -50,13 +53,22 @@ def _read():
 
 def refresh():
     """Load the index now. Safe to call from any thread."""
-    global _apps, _loaded
-    try:
-        apps = _read()
-    except (OSError, ValueError, sp.SubprocessError):
-        return
-    with _lock:
-        _apps, _loaded = apps, time.monotonic()
+    global _apps, _loaded, _failed_at
+    with _refresh_lock:
+        now = time.monotonic()
+        with _lock:
+            if _loaded is not None and now - _loaded <= REFRESH:
+                return
+            if _failed_at is not None and now - _failed_at < FAIL_BACKOFF:
+                return
+        try:
+            apps = _read()
+        except (OSError, ValueError, sp.SubprocessError):
+            with _lock:
+                _failed_at = time.monotonic()
+            return
+        with _lock:
+            _apps, _loaded, _failed_at = apps, time.monotonic(), None
 
 
 def warm():
@@ -71,9 +83,11 @@ def words(text):
 def find(name, apps=None):
     """Return (name, app id) for an unambiguous match, else None."""
     if apps is None:
+        now = time.monotonic()
         with _lock:
-            stale = time.monotonic() - _loaded > REFRESH
-        if stale:
+            stale = _loaded is None or now - _loaded > REFRESH
+            backed_off = _failed_at is not None and now - _failed_at < FAIL_BACKOFF
+        if stale and not backed_off:
             refresh()
         with _lock:
             apps = list(_apps)

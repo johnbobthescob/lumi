@@ -186,11 +186,18 @@ def is_browser(app):
 
 
 def keys(spoken):
+    from .pilot import normalize_keys
+
     text = spoken
     for word, key in SPOKEN_KEYS.items():
         text = re.sub(rf"\b{word}\b", key, text)
     parts = [p for p in re.split(r"[\s+]+(?:and\s+)?|\s*\+\s*", text) if p]
-    return "+".join(parts) if 1 <= len(parts) <= 4 else ""
+    if not 1 <= len(parts) <= 4:
+        return ""
+    try:
+        return normalize_keys("+".join(parts))
+    except ValueError:
+        return ""
 
 
 def _web_address(text):
@@ -219,9 +226,14 @@ def match(raw, view, find=launcher.find, *, pointer=_MEMORY, app=None, now=None)
     """
     text = normalize(raw)
     now = time.monotonic() if now is None else now
-    if not text or len(text) > 80 or re.search(r"\b(?:and|then|after|but|if|when|until)\b", text):
-        if not text.startswith("type "):
-            return None
+    if not text or len(text) > 80:
+        return None
+    if (
+        re.search(r"\b(?:and|then|after|but|if|when|until)\b", text)
+        and not text.startswith(("type ", "write "))
+        and not re.fullmatch(r"(?:press|hit|tap)(?: the)? .{1,40}?(?: key| keys)?", text)
+    ):
+        return None
     if pointer is _MEMORY:
         pointer = cursor(view)
     if app is None:
@@ -245,7 +257,9 @@ def match(raw, view, find=launcher.find, *, pointer=_MEMORY, app=None, now=None)
         _, x, y, amount = last
         if "little" in text or "tiny" in text or "bit" in text:
             amount = int(amount / 2) or (1 if amount > 0 else -1)
-        return _scroll(view, pointer or (x, y), amount, "", now)
+        w, h = view.image.size
+        saved = (x, y) if 0 <= x < w and 0 <= y < h else None
+        return _scroll(view, pointer or saved, amount, "", now)
 
     m = re.fullmatch(
         r"scroll (up|down)(?: (a little bit|a little|a bit|a lot|way|more|\d+|one|two|three|four|five|six|seven|eight|nine|ten))?(?: (?:times|notches|lines))?",
@@ -292,7 +306,8 @@ def match(raw, view, find=launcher.find, *, pointer=_MEMORY, app=None, now=None)
         if combo:
             return [{"note": "Pressing " + combo}, {"do": "key", "keys": combo}, {"say": "Done.", "next": "done"}]
         return None
-    m = re.fullmatch(r"(?:type|write) (.+)", raw.strip(), re.I | re.S)
+    stripped_raw = re.sub(LEAD.pattern, "", raw.strip(), flags=re.IGNORECASE).strip()
+    m = re.fullmatch(r"(?:type|write) (.+)", stripped_raw, re.IGNORECASE | re.DOTALL)
     if m and text.startswith(("type ", "write ")):
         body = m[1].strip()
         if body[:1] in "\"'“" and len(body) > 2:
@@ -300,10 +315,13 @@ def match(raw, view, find=launcher.find, *, pointer=_MEMORY, app=None, now=None)
             if quoted[-1:] not in "\"'”":
                 return None
             literal = quoted[1:-1]
-        elif len(body.split()) <= 8 and not NOT_LITERAL.match(body) and not re.search(r"\b(?:in|into|on|to|for)\b", body, re.I):
-            literal = body[:-1] if body.endswith(".") and body.count(".") == 1 else body
         else:
-            return None
+            unpolite = re.sub(r"[.!?]+$", "", body).strip()
+            unpolite = re.sub(TRAIL.pattern, "", unpolite, flags=re.IGNORECASE).strip()
+            if len(unpolite.split()) <= 8 and not NOT_LITERAL.match(unpolite) and not re.search(r"\b(?:in|into|on|to|for)\b", unpolite, re.IGNORECASE):
+                literal = unpolite[:-1] if unpolite.endswith(".") and unpolite.count(".") == 1 else unpolite
+            else:
+                return None
         if literal and literal.isprintable():
             return [{"note": "Typing"}, {"do": "type", "text": literal}, {"say": "Typed it.", "next": "done"}]
     return None

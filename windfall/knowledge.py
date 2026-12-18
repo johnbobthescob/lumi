@@ -128,13 +128,37 @@ def save(path, text, original):
         _write(root / path, text)
 
 
+def _unfence(text):
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else text.lstrip("`")
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+    return text.strip()
+
+
+def _trim_decision(text):
+    """Drop the oldest superseded history entries so a decision note stays within MAX_BYTES."""
+    while len(text.encode("utf-8")) > MAX_BYTES and HISTORY in text:
+        head, _, _ = text.rpartition(HISTORY)
+        if not head:
+            break
+        text = head.rstrip() + "\n"
+    return text
+
+
 def correct(text):
     text = " ".join(text.split())
     if not text:
         raise ValueError("A correction needs text")
+    line = f"- {dt.date.today()}: {text}\n"
     with _lock:
         path = _root() / QUEUE
-        _write(path, _read(path) + f"- {dt.date.today()}: {text}\n")
+        lines = _read(path).splitlines(keepends=True)
+        lines.append(line)
+        while len("".join(lines).encode("utf-8")) > MAX_BYTES and len(lines) > 1:
+            lines.pop(0)
+        _write(path, "".join(lines))
 
 
 def pending():
@@ -274,6 +298,7 @@ def _apply(stage, notes, ops):
             text = (match[0].rstrip() + "\n" if match else "") + f"{today} — {_current(text)}"
             if old:
                 text += HISTORY + str(today) + "\n" + _type.sub("", old)
+                text = _trim_decision(text)
         elif action == "append":
             text = old.rstrip() + "\n" + text
         _write(path, text)
@@ -338,7 +363,7 @@ def update(ask, sources_text="", corrections=""):
         answer = ask(prompt)
         if not isinstance(answer, str) or len(answer) > 150000:
             raise ValueError("Invalid model answer")
-        ops = json.loads(answer)
+        ops = json.loads(_unfence(answer))
         if _fingerprint(stage) != staged:
             raise ValueError("Staging folder changed")
         _apply(stage, notes, ops)

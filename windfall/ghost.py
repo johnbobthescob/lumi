@@ -7,6 +7,11 @@ excluded from screen capture.
 """
 
 import ctypes
+from ctypes import wintypes
+
+_USER32 = ctypes.WinDLL("user32", use_last_error=True)
+_USER32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+_USER32.SetWindowDisplayAffinity.restype = wintypes.BOOL
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -62,8 +67,20 @@ class Ghost(QWidget):
         target = logical(x, y) - TIP
         if not self.isVisible():
             self.move(target)
+            hwnd = int(self.winId())
+            try:
+                import win32con
+                import win32gui
+
+                style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+                if not _USER32.SetWindowDisplayAffinity(hwnd, 0x11):
+                    win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, style & ~win32con.WS_EX_LAYERED)
+                    _USER32.SetWindowDisplayAffinity(hwnd, 0x11)
+                    win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, style)
+            except Exception:  # noqa: BLE001, S110 - best-effort affinity priming
+                pass
             self.show()
-            ctypes.windll.user32.SetWindowDisplayAffinity(int(self.winId()), 0x11)
+            _USER32.SetWindowDisplayAffinity(hwnd, 0x11)
         else:
             self.glide.stop()
             self.glide.setDuration(140)
@@ -75,6 +92,12 @@ class Ghost(QWidget):
             self.ripple.start(16)
         self.raise_()
         self.update()
+
+    def hideEvent(self, event):
+        self.glide.stop()
+        self.ripple.stop()
+        self.pulse = 0.0
+        super().hideEvent(event)
 
     def _ripple(self):
         self.pulse = max(0.0, self.pulse - 0.06)

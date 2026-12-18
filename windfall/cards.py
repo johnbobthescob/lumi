@@ -55,11 +55,20 @@ def _identity(row):
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 
 
+def _unfence(text):
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else text.lstrip("`")
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+    return text.strip()
+
+
 def _ask(ask, prompt, data, key):
     answer = ask(prompt + json.dumps(data, ensure_ascii=False))
     if not isinstance(answer, str) or len(answer) > 64000:
         raise ValueError("Invalid card response")
-    obj = json.loads(answer)
+    obj = json.loads(_unfence(answer))
     if not isinstance(obj, dict) or not isinstance(obj.get(key), list):
         raise ValueError("Expected a JSON list")  # noqa: TRY004 - invalid JSON content
     return obj[key]
@@ -139,13 +148,21 @@ def _read():
         return []
     if not isinstance(rows, list):
         raise ValueError("Invalid card file")  # noqa: TRY004 - invalid JSON content
+    valid = []
     for row in rows:
         key = _identity(row)
         if (not key or row.get("id") != key or row.get("state") not in
                 ("active", "snoozed", "dismissed", "done", "failed")
                 or not all(isinstance(row.get(k), str) for k in ("body", "run_prompt", "button", "review", "kind"))):
             raise ValueError("Invalid card")
-    return rows
+        if row["state"] == "snoozed":
+            try:
+                dt.datetime.fromisoformat(row["until"])
+            except (KeyError, TypeError, ValueError):
+                row = dict(row, state="active")
+                row.pop("until", None)
+        valid.append(row)
+    return valid
 
 
 def _save(rows):

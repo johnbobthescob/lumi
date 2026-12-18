@@ -15,8 +15,15 @@ CHOICES = (MAIN, OTHER)
 def monitors():
     """[(device, (left, top, right, bottom) in physical pixels, primary)] for each display."""
     found = []
-    for handle, _, _ in win32api.EnumDisplayMonitors():
-        info = win32api.GetMonitorInfo(handle)
+    try:
+        displays = win32api.EnumDisplayMonitors()
+    except win32api.error:
+        return []
+    for handle, _, _ in displays:
+        try:
+            info = win32api.GetMonitorInfo(handle)
+        except win32api.error:
+            continue
         found.append((info["Device"], tuple(info["Monitor"]), bool(info["Flags"] & 1)))
     found.sort(key=lambda m: (not m[2], m[1][0], m[1][1]))  # main first, then left to right
     return found

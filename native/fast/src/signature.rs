@@ -45,7 +45,7 @@ pub fn signature(src: &[u8], w: usize, h: usize, width: usize, height: usize) ->
                 .iter()
                 .zip(&k.weights)
                 .fold(ONE / 2, |s, (&v, &a)| s + v as u32 * a);
-            *dst = (sum >> 22) as u8;
+            *dst = (sum >> 22).min(255) as u8;
         }
     }
     let mut out = vec![0; width * height];
@@ -58,7 +58,7 @@ pub fn signature(src: &[u8], w: usize, h: usize, width: usize, height: usize) ->
             }
         }
         for (d, &sum) in dst.iter_mut().zip(&sums) {
-            *d = (sum >> 22) as u8;
+            *d = (sum >> 22).min(255) as u8;
         }
     }
     out

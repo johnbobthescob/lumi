@@ -155,6 +155,9 @@ class Extras:
         self.light.submit(self._start_api)
         self.light.submit(self._recover_queue)
         activity = self.settings.value("activity", ON) == ON
+        from . import timeline as _timeline
+
+        _timeline.pause(not activity)
         if activity:
             self.light.submit(self._start_timeline)
         self._set_quick_tap()
@@ -207,9 +210,28 @@ class Extras:
             log.warning("Task queue recovery failed: %s", type(exc).__name__)
 
     def _start_api(self):
+        from . import agents, api
+
         try:
+            try:
+                old_port = api.settings().get("port")
+            except (OSError, ValueError):
+                old_port = None
+            if self.closing:
+                return
             port = self.api.start()
+            if self.closing:
+                self.api.stop()
+                return
             log.info("Local API on 127.0.0.1:%s", port)
+            if old_port and port != old_port:
+                for kind in ("claude", "codex"):
+                    try:
+                        if agents.installed(kind):
+                            agents.install(kind, port)
+                            log.info("Refreshed %s hook for port %s", kind, port)
+                    except (OSError, ValueError):
+                        pass
         except Exception as exc:  # noqa: BLE001 - agents and MCP are optional
             log.warning("Local API unavailable: %s", exc)
 
@@ -278,12 +300,12 @@ class Extras:
         last = self.extra_stamps.get(name)
         return last is None or time.monotonic() - last >= every
 
-    def background(self, name, fn):
+    def background(self, name, fn, stamp_key=None):
         """Run one model job on the background worker, never two at once."""
         if self.job_running:
             return
         self.job_running = True
-        self.extra_stamps[name] = time.monotonic()
+        self.extra_stamps[stamp_key or name] = time.monotonic()
 
         def run():
             from .providers import Stopped
@@ -309,9 +331,22 @@ class Extras:
             self.extra_stamps["usage"] = time.monotonic()
             self.light.submit(self._refresh_usage)
         self.light.submit(self._due_tasks, now)
-        if self.settings.value("agentalerts", ON) == ON and self.due("repos", REPOS_EVERY):
-            self.extra_stamps["repos"] = time.monotonic()
-            self.light.submit(self._watch_repos)
+        if self.due("repos", REPOS_EVERY):
+            alerts = self.settings.value("agentalerts", ON) == ON
+            has_repo_triggers = False
+            if not alerts:
+                try:
+                    from . import triggers
+
+                    has_repo_triggers = any(
+                        "ci" in r.get("when", {}) or "repo" in r.get("when", {})
+                        for r in triggers.list()
+                    )
+                except Exception:  # noqa: BLE001
+                    has_repo_triggers = False
+            if alerts or has_repo_triggers:
+                self.extra_stamps["repos"] = time.monotonic()
+                self.light.submit(self._watch_repos, alerts)
         try:
             from . import triggers
 
@@ -338,14 +373,14 @@ class Extras:
             self.background("Routines", lambda: self._run_routines(pending, ask, now))
             return
         if idle >= 120 and self.due("cards", CARDS_EVERY):
-            self.background("Ready cards", lambda: self._prepare_cards(ask))
+            self.background("Ready cards", lambda: self._prepare_cards(ask), stamp_key="cards")
             return
         if idle >= 300 and self.due("knowledge", KNOWLEDGE_EVERY):
-            self.background("Knowledge", lambda: self._update_knowledge(ask))
+            self.background("Knowledge", lambda: self._update_knowledge(ask), stamp_key="knowledge")
 
-    def _watch_repos(self):
+    def _watch_repos(self, announce=True):
         """Speak when CI or a PR's checks finish, or a review is requested. No model."""
-        from . import repos
+        from . import repos, triggers
 
         try:
             prev = getattr(self, "repo_rows", None)
@@ -356,8 +391,33 @@ class Extras:
             rows.update((r["path"], r) for r in repos.watch([r["path"] for r in recent], prev or (), github=True))
             self.repo_rows = list(rows.values())
             if prev is not None:  # the first scan is only a baseline
-                for note in repos.changes(prev, self.repo_rows)[:3]:
-                    self.relay.say.emit(note + ".")
+                if announce:
+                    for note in repos.changes(prev, self.repo_rows)[:3]:
+                        self.relay.say.emit(note + ".")
+                old = {r["path"]: r for r in prev}
+                for row in self.repo_rows:
+                    last = old.get(row["path"], {})
+                    name = Path(row["path"]).name
+                    before_runs = dict(reversed(last.get("runs", [])))
+                    for job, state in dict(reversed(row.get("runs", []))).items():
+                        if state != before_runs.get(job) and state in ("success", "failure", "timed_out", "cancelled"):
+                            for firing in triggers.feed({"event": "ci_status", "repo": name, "status": state}):
+                                self.relay.say.emit(firing.text)
+                    for number in sorted(set(row.get("reviews", [])) - set(last.get("reviews", []))):
+                        for firing in triggers.feed({"event": "repo_event", "repo": name, "kind": "review_requested"}):
+                            self.relay.say.emit(firing.text)
+                    for number, state in row.get("checks", {}).items():
+                        was = last.get("checks", {}).get(number)
+                        if state == "failed" and was != state:
+                            for firing in triggers.feed({"event": "ci_status", "repo": name, "status": "failed"}):
+                                self.relay.say.emit(firing.text)
+                            for firing in triggers.feed({"event": "repo_event", "repo": name, "kind": "pr_failed"}):
+                                self.relay.say.emit(firing.text)
+                        elif state == "passed" and was == "pending":
+                            for firing in triggers.feed({"event": "ci_status", "repo": name, "status": "success"}):
+                                self.relay.say.emit(firing.text)
+                            for firing in triggers.feed({"event": "repo_event", "repo": name, "kind": "pr_passed"}):
+                                self.relay.say.emit(firing.text)
         except Exception as exc:  # noqa: BLE001 - the watcher is a bonus
             log.warning("Repository watch failed: %s", type(exc).__name__)
 
@@ -365,7 +425,7 @@ class Extras:
         from . import usage
 
         try:
-            usage.refresh()
+            usage.refresh(wait=True)
             self.relay.usage.emit(usage.badge())
         except Exception as exc:  # noqa: BLE001
             log.debug("Usage meter: %s", exc)
@@ -375,7 +435,10 @@ class Extras:
         from . import cards, memory, repos, tasks, timeline
 
         def repo_text():
-            return repos.status_text(repos.watch(repos.discover()[:12]))
+            cached = getattr(self, "repo_rows", None)
+            if cached:
+                return repos.status_text(cached[:12])
+            return repos.status_text(repos.watch(repos.discover()[:12], github=True))
 
         return {
             "memory": lambda: "\n".join(memory.recent(20)) if hasattr(memory, "recent") else "",
@@ -468,9 +531,15 @@ class Extras:
         try:
             if idle >= AWAY:
                 self.was_away = max(self.was_away or 0, idle)
+                exe, title = _foreground()
+                if exe:
+                    self.seen_app = (exe, title, time.monotonic())
             elif self.was_away and idle < 5:
                 firings += triggers.feed({"event": "user_returned", "away_minutes": self.was_away / 60})
                 self.was_away = False
+                exe, title = _foreground()
+                if exe:
+                    self.seen_app = (exe, title, time.monotonic())
             exe, title = _foreground()
             if exe:
                 last_exe, _title, since = self.seen_app
@@ -479,7 +548,10 @@ class Extras:
                     firings += triggers.feed({"event": "app_opened", "exe": exe, "title": title})
                     if self.settings.value("activity", ON) == ON:
                         timeline.poke()
-                elif idle < 60:
+                elif idle >= 60:
+                    # Don't count idle/AFK minutes toward active time in an app.
+                    self.seen_app = (exe, title, time.monotonic())
+                else:
                     minutes = (time.monotonic() - since) / 60
                     firings += triggers.feed({"event": "app_focused", "exe": exe, "title": title, "minutes_in_app": minutes})
         except Exception as exc:  # noqa: BLE001 - reminders must never disturb the app
@@ -583,6 +655,10 @@ class Extras:
         with self.bridge_lock:
             if job in self.bridge_jobs:
                 self.bridge_jobs[job] = fields
+            if len(self.bridge_jobs) > 64:
+                for key in list(self.bridge_jobs)[:-64]:
+                    if self.bridge_jobs[key].get("status") not in ("queued", "running", "pending"):
+                        del self.bridge_jobs[key]
 
     def run_bridge_task(self, job, prompt):
         from .config import BROWSER_MODE, SCREEN_MODE
@@ -621,9 +697,9 @@ class Extras:
             self.starting_owner = None
         if not self.driving:
             if kind == "queue":
-                self.light.submit(tasks.complete, ident, False)
+                self.light.submit(tasks.requeue, ident)
             return False
-        self.lane_owners[id(self.driving)] = owner
+        self.lane_owners.setdefault(id(self.driving), owner)
         return True
 
     def lane_finished(self, task, result, error, stopped):
@@ -680,7 +756,7 @@ class Extras:
 
         if getattr(self, "doctor", None) is None:
             self.doctor = DoctorWindow(self)
-        if spoken:
+        if spoken and not self.doctor.timer.isActive():
             self.doctor.finished_checks.connect(self.pill_result, Qt.SingleShotConnection)
         self.doctor.show()
         self.doctor.raise_()
@@ -799,11 +875,15 @@ class Extras:
     # -- quick actions (double-tap Right Ctrl) ---------------------------------
 
     def _set_quick_tap(self):
+        from . import desktop as win
         from . import native
 
         lib = native.hooks()
         if lib is not None and hasattr(lib, "wf_quick"):
-            lib.wf_quick(int(self.settings.value("quick", ON) == ON))
+            enabled = self.settings.value("quick", ON) == ON
+            if enabled:
+                lib.wf_start(int(self.winId()), win.TAG)
+            lib.wf_quick(int(enabled))
 
     def quick_action(self, kind="auto"):
         """The user double-tapped Right Ctrl: reply, proofread or explain what's in front."""
@@ -836,7 +916,7 @@ class Extras:
         if kind == "error":
             self.tray.showMessage("Windfall", text[:200])
             return
-        if self.quick and self.quick.can_undo:
+        if self.quick and getattr(self.quick, "last_wrote", self.quick.can_undo):
             self.tray.showMessage("Windfall", "Done. It's in the field, unsent. Ctrl+Z puts it back.")
         else:
             self.say_extra(text[:600])
@@ -872,7 +952,7 @@ class Extras:
     def svc_build(self, args, lane=PRIMARY):
         from . import build
 
-        project = args.get("project", "")
+        project = args.get("project") or ""
         if args.get("cancel") is True:
             return self.builder.cancel(project)
         if args.get("status") is True:
@@ -1022,7 +1102,7 @@ class Extras:
     def svc_usage(self, args):
         from . import usage
 
-        usage.refresh()
+        usage.refresh(wait=True)
         return usage.summary()
 
     def svc_cards(self, args):

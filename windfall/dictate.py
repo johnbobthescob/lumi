@@ -518,6 +518,13 @@ def _focused(client, deadline, suffix):
     if read_only is None and pattern:
         attribute = pattern.DocumentRange.GetAttributeValue(uia.UIA_IsReadOnlyAttributeId)
         read_only = attribute if isinstance(attribute, bool) else None
+        if read_only is None:
+            # Rich-text/Chromium documents with embedded links or mentions return UIA's MixedAttribute;
+            # check the active caret selection before rejecting.
+            ranges = pattern.GetSelection()
+            if ranges and ranges.Length >= 1:
+                sel_attr = ranges.GetElement(0).GetAttributeValue(uia.UIA_IsReadOnlyAttributeId)
+                read_only = sel_attr if isinstance(sel_attr, bool) else None
     if read_only or (read_only is None and kind != uia.UIA_EditControlTypeId):
         return None  # a web page or label: typing there would trigger shortcuts
     if suffix:
@@ -626,7 +633,7 @@ class Typer:
                 raise Unsafe("Release Ctrl, Alt and Win, then dictate again.")
             time.sleep(0.01)
 
-    def insert(self, text, target, check):
+    def insert(self, text, target, check, cancel=None):
         from . import workspace
 
         self._idle()
@@ -638,24 +645,33 @@ class Typer:
                     time.sleep(self.settle)  # the app must read the clipboard before we restore it
                     return
         check()
+        stop = cancel or threading.Event()
         for n, line in enumerate(text.split("\n")):
             if n:
                 workspace.press("shift+enter")
             if line:
-                workspace.type_line(line, threading.Event(), target[0])
+                workspace.type_line(line, stop, target[0])
 
-    def undo(self, text):
+    def undo(self, text, target=None, cancel=None):
         """Backspace over exactly the text just inserted (the caller verified it is there)."""
         from . import workspace
 
         self._idle()
+        hwnd = target[0] if target else None
         events = []
         for _ in range(min(len(text), 4000)):
+            if cancel is not None and cancel.is_set():
+                raise _Cancelled
             events += [workspace.tap(8), workspace.tap(8, True)]
             if len(events) >= 64:
+                if hwnd is not None and workspace.win.gui.GetForegroundWindow() != hwnd:
+                    raise Unsafe("Focus moved while undoing, so I stopped.")
                 workspace.win.send(events)
                 events = []
+                time.sleep(0.004)
         if events:
+            if hwnd is not None and workspace.win.gui.GetForegroundWindow() != hwnd:
+                raise Unsafe("Focus moved while undoing, so I stopped.")
             workspace.win.send(events)
 
 
@@ -678,18 +694,28 @@ def recognize(stop, partial, final):
                            blocksize=listen._CHUNK, callback=capture):
         decoder = listen._Decoder(partial, lambda text: final(text, decoder.last_ms), 0.5,
                                   listen.finish if listen.finish_ready() else None)
-        while True:
+        while not stop.is_set():
             try:
-                data = audio.get(timeout=0.1)
+                data = audio.get(timeout=0.05)
             except Empty:
-                if stop.is_set():
-                    break
                 continue
             decoder.feed(array("h", data))
-            if stop.is_set() and audio.empty():
-                break
+    # Mic is now closed: drain buffered chunks captured before stop, then flush lookahead.
+    while not audio.empty():
+        try:
+            decoder.feed(array("h", audio.get_nowait()))
+        except Empty:
+            break
     for _ in range(12):
         decoder.feed([0] * listen._CHUNK)
+    # If the streaming model emitted words near stop without crossing the trailing-silence
+    # endpoint threshold, flush those final words so they are never dropped.
+    if getattr(decoder, "previous", ""):
+        text = decoder.previous
+        heard = decoder.heard[decoder.start or 0 :]
+        decoder.previous = ""
+        decoder.heard, decoder.start = array("h"), None
+        final(decoder.finished(text, heard), decoder.last_ms)
 
 
 # ------------------------------------------------------------------ the engine
@@ -766,10 +792,13 @@ class Dictation:
         with self._lock:
             if self.busy:
                 return False
-            self._stop.clear()
-            self._cancel.clear()
+            # Allocate fresh events per session so an orphaned capture thread cannot be un-stopped.
+            stop, cancel = threading.Event(), threading.Event()
+            self._stop, self._cancel = stop, cancel
             self._stopped_at = None
-            self._thread = threading.Thread(target=self._run, daemon=True, name="Windfall dictation")
+            self._thread = threading.Thread(
+                target=self._run, args=(stop, cancel), daemon=True, name="Windfall dictation"
+            )
             self._thread.start()
             return True
 
@@ -842,7 +871,9 @@ class Dictation:
         except Exception as exc:  # noqa: BLE001 - a UI callback must not break capture
             log.info("Dictation preview failed (%s)", type(exc).__name__)
 
-    def _run(self):
+    def _run(self, stop=None, cancel=None):
+        stop = stop or self._stop
+        cancel = cancel or self._cancel
         pending = Queue()
 
         def final(text, finishing_ms=0):
@@ -852,7 +883,7 @@ class Dictation:
 
         def capture():
             try:
-                self.source(self._stop, self._partial, final)
+                self.source(stop, self._partial, final)
             except InterruptedError:
                 pass
             except FileNotFoundError:
@@ -877,28 +908,28 @@ class Dictation:
             except Exception as exc:  # noqa: BLE001 - dictate without code words
                 log.info("Dictation vocabulary unavailable (%s)", type(exc).__name__)
                 self._vocab = None
-            while (item := pending.get()) is not None and not self._cancel.is_set():
-                self._deliver(*item, target)
+            while (item := pending.get()) is not None and not cancel.is_set():
+                self._deliver(*item, target, cancel)
         except _Cancelled:
             pass
         except (Unsafe, RuntimeError) as exc:
             self._history.clear()
             log.info("Dictation stopped (%s)", type(exc).__name__)
-            if not self._cancel.is_set():
+            if not cancel.is_set():
                 self.on_error(str(exc) or "Could not safely insert dictation.")
         except Exception as exc:  # noqa: BLE001 - fail closed across provider errors
             self._history.clear()
             log.warning("Dictation stopped (%s)", type(exc).__name__)
-            if not self._cancel.is_set():
+            if not cancel.is_set():
                 self.on_error("Could not safely insert dictation. Check focus and try again.")
         finally:
-            self._stop.set()
+            stop.set()
             if reader.is_alive():
                 reader.join(5)
             self.on_partial("")
             self.on_state("idle")
 
-    def _polished(self, text):
+    def _polished(self, text, cancel=None):
         """The ask() rewrite of text, or text itself on timeout, error or a suspicious answer."""
         answer = []
         prompt = ("Fix punctuation and grammar only. Keep every word, identifier and line break; "
@@ -914,20 +945,30 @@ class Dictation:
             done.set()
 
         threading.Thread(target=work, daemon=True, name="Windfall polish").start()
-        if done.wait(self.polish_timeout) and answer and isinstance(answer[0], str):
+        deadline = time.monotonic() + self.polish_timeout
+        while not done.wait(min(0.05, max(0.0, deadline - time.monotonic()))):
+            if cancel is not None and cancel.is_set():
+                raise _Cancelled
+            if time.monotonic() >= deadline:
+                break
+        if cancel is not None and cancel.is_set():
+            raise _Cancelled
+        if done.is_set() and answer and isinstance(answer[0], str):
             better = answer[0].strip()
             if better and "\x00" not in better and 0.5 * len(text) <= len(better) <= 2 * len(text) + 20:
                 return better
         return text
 
-    def _deliver(self, raw, began, target):
+    def _deliver(self, raw, began, target, cancel=None):
+        cancel = cancel or self._cancel
+
         def check(suffix=""):
-            if self._cancel.is_set():
+            if cancel.is_set():
                 raise _Cancelled
             if self.focused(suffix) != target:
                 raise Unsafe("The text before the caret changed, so I left it alone." if suffix
                              else "Focus moved, so I stopped dictating.")
-            if self._cancel.is_set():
+            if cancel.is_set():
                 raise _Cancelled
 
         undo, raw = retract(raw)
@@ -942,7 +983,10 @@ class Dictation:
                     self._history.clear()
                     self.on_error(str(exc))
                 else:
-                    self.typer.undo(last)
+                    if isinstance(self.typer, Typer):
+                        self.typer.undo(last, target, cancel)
+                    else:
+                        self.typer.undo(last)
                     self.on_final("")
         previous = self._history[-1][1] if self._history and self._history[-1][0] == target else ""
         text = cleanup(raw, self._vocab, previous)
@@ -950,11 +994,14 @@ class Dictation:
             return
         if self.polish and self.ask:
             check()
-            text = self._polished(text)
+            text = self._polished(text, cancel)
         if previous and not previous[-1].isspace() and previous[-1] not in "([{" and text[0] not in "\n.,?!:;)]}":
             text = " " + text
         check()
-        self.typer.insert(text, target, check)
+        if isinstance(self.typer, Typer):
+            self.typer.insert(text, target, check, cancel)
+        else:
+            self.typer.insert(text, target, check)
         self._history = [*self._history, (target, text)][-HISTORY:]
         self._record(text, (time.monotonic() - began) * 1000)
         self.on_final(text)

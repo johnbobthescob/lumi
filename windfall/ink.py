@@ -168,25 +168,12 @@ class Ink(QWidget):
     @Slot(object, object, float)
     def show_shapes(self, shapes: list[dict], color: QColor | str, seconds: float = 6):
         screen = _screen_for(shapes)
+        if screen is None:
+            self.clear()
+            return
         marks = prepare(shapes, screen.geometry(), screen.devicePixelRatio())
         tint = QColor(color)
         if not marks or not tint.isValid() or not _number(seconds) or seconds <= 0:
-            self.clear()
-            return
-        self.setGeometry(screen.geometry())
-        hwnd = int(self.winId())
-        style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
-        style |= win32con.WS_EX_TRANSPARENT | win32con.WS_EX_LAYERED | win32con.WS_EX_NOACTIVATE
-        affinity = ctypes.windll.user32.SetWindowDisplayAffinity
-        handle = ctypes.c_void_p(hwnd)
-        # Some Windows builds return ERROR_NOT_ENOUGH_MEMORY on a new
-        # layered HWND. Prime affinity while hidden before restoring layering.
-        if not self.isVisible() and not affinity(handle, 0x11):
-            win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, style & ~win32con.WS_EX_LAYERED)
-            affinity(handle, 0x11)
-        win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, style)
-        self.show()
-        if not affinity(handle, 0x11):
             self.clear()
             return
         self.shapes = marks
@@ -194,6 +181,26 @@ class Ink(QWidget):
         self.seconds = seconds
         self.drawing_in = True
         self.clock.start()
+        self.setGeometry(screen.geometry())
+        hwnd = int(self.winId())
+        try:
+            style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+            style |= win32con.WS_EX_TRANSPARENT | win32con.WS_EX_LAYERED | win32con.WS_EX_NOACTIVATE
+            affinity = ctypes.windll.user32.SetWindowDisplayAffinity
+            handle = ctypes.c_void_p(hwnd)
+            # Some Windows builds return ERROR_NOT_ENOUGH_MEMORY on a new
+            # layered HWND. Prime affinity while hidden before restoring layering.
+            if not self.isVisible() and not affinity(handle, 0x11):
+                win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, style & ~win32con.WS_EX_LAYERED)
+                affinity(handle, 0x11)
+            win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, style)
+            self.show()
+            if not affinity(handle, 0x11):
+                self.clear()
+                return
+        except win32gui.error:
+            self.clear()
+            return
         self.timer.start(16)
         self.update()
 
