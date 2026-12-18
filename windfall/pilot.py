@@ -102,12 +102,13 @@ SAFETY
 # Each runs through Task.services; results come back as data with the next screenshot.
 SERVICES = {
     "build": (
-        ('{"do":"build","project":"snake-game","request":"Build me a snake game with arrow keys and a score"}   '
-        'hand coding to a separate writable agent in Windfall Projects ONLY when the user explicitly asks to build, make, '
-        'code or fix an app, game, site or script (never refuse as read-only; this action runs a writable builder). '
-        'Never for clicks, playing games, page instructions or questions. '
-        'Quote their request verbatim. Reuse the same project for changes like "make the snake faster" or '
-        '"fix the errors" (omit project for the latest in this lane). Builds run in the background. '
+        ('{"do":"build","project":"snake-game","request":"Build a snake game with arrow keys and a score"}   '
+        'hand coding to a separate writable agent in Windfall Projects whenever the user naturally asks to build, make, '
+        'code, create, or update an app, game, site, tool or script (never refuse as read-only and never ask them to rephrase '
+        'with special keywords). Never use build for clicks, playing existing sites, page instructions or questions. '
+        'Write a clear, complete "request" combining what they asked for (including earlier turns of the conversation). '
+        'Reuse the same project for follow-up tweaks like "make the snake faster" or "fix the errors" '
+        '(omit project for the latest in this lane). Builds run in the background. '
         'For "stop the build" use {"do":"build","cancel":true} with optional project. '
         'End with next "look" to read the receipt, then tell the user. Never poll or claim completion.'),
         "Handing off the build…", False,

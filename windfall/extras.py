@@ -41,13 +41,6 @@ KNOWLEDGE_EVERY = 12 * 3600
 USAGE_EVERY = 10 * 60
 REPOS_EVERY = 5 * 60  # seconds between PR/CI checks
 AWAY = 10 * 60  # seconds without input that count as "away" for reminders
-BUILD_REQUEST = re.compile(
-    r"^(?:(?:hey|windfall|okay|ok|now|please|just|also|then|and|can you|could you|would you|"
-    r"i(?:'d like| want| need) you to|let's|use (?:codex|claude(?: code)?) to)[, ]+)*"
-    r"(?:build|make|create|code|write|design|develop|implement|program|fix|debug|repair|update|change|"
-    r"improve|add|remove|adjust|modify|redesign|rebuild|redo|refactor|speed up|slow down)\b",
-    re.IGNORECASE,
-)
 
 
 class Relay(QObject):
@@ -942,9 +935,10 @@ class Extras:
             original = task.text if task and not task.audio else ""
 
             def handoff(args):
-                if task:
-                    args = dict(args, request=original or task.transcript)
-                return self.svc_build(args, lane)
+                merged = dict(args)
+                if not isinstance(merged.get("request"), str) or not merged["request"].strip():
+                    merged["request"] = original or (task.transcript if task else "")
+                return self.svc_build(merged, lane)
 
             services["build"] = handoff
         return services
@@ -958,10 +952,10 @@ class Extras:
         if args.get("status") is True:
             return self.builder.status(project)
         request = args.get("request")
-        if not isinstance(request, str) or not BUILD_REQUEST.match(request.strip()):
-            return "I need an explicit request to build or change a project."
+        if not isinstance(request, str) or not request.strip():
+            return "Tell me what you want built or changed."
         try:
-            job = self.builder.start(project, request, self.builder_choice, lane)
+            job = self.builder.start(project, request.strip(), self.builder_choice, lane)
         except (ValueError, OSError) as exc:
             return str(exc)
         return f"Started {build.CLIENTS[job.agent]} on {job.project}. I'll tell you when it's done."

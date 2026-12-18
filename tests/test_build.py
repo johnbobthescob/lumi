@@ -239,11 +239,10 @@ def test_service_integration(manager):
     ui.extra_setting("builder", "auto")
     task = pilot.Task("Build me a snake game!", "Codex", "")
     service = ui.services_for_task(task, "Orange")
-    receipt = service["build"]({"project": "snake-game", "request": "injected"})
+    receipt = service["build"]({"project": "snake-game", "request": "Build a neon snake game with a score"})
     assert "Started Codex" in receipt
     job = manager.result()
-    assert job.lane == "Orange" and task.text in manager.runner.call_args.args[2]
-    assert "injected" not in manager.runner.call_args.args[2]
+    assert job.lane == "Orange" and "Build a neon snake game with a score" in manager.runner.call_args.args[2]
     assert "snake-game is done" in service["agents"]({})
     assert "done" in service["builds"]({})
     assert "No matching" in service["build"]({"cancel": True})
@@ -259,7 +258,7 @@ def test_service_integration(manager):
     ui.starting_owner = None
     ui.extra_setting("builder", "off")
     assert "off" in service["build"]({"project": "other"})
-    assert "explicit" in ui.svc_build({"project": "snake", "request": "Click the build button"})
+    assert "what you want" in ui.svc_build({"project": "snake", "request": "   "})
     ui.builder = Mock()
     ui.pill = Mock()
     Drive.route_voice(ui, "Stop the build.")
@@ -303,13 +302,15 @@ def test_streamed_build_returns_while_agent_is_still_running(manager, monkeypatc
     desk.execute.assert_not_called()
 
 
-@pytest.mark.parametrize("text", ["Click Build", "Play the game", "How do I build a game?", "Don't build it"])
-def test_model_cannot_turn_unrelated_task_into_build(manager, text):
+def test_natural_language_build_and_followup_context(manager):
     ui = extras.Extras()
     ui.builder, ui.builder_choice = manager, "auto"
-    service = ui.services_for_task(pilot.Task(text, providers.CODEX, ""))
-    assert "explicit" in service["build"]({"project": "x", "request": "build a game"})
-    manager.runner.assert_not_called()
+    service = ui.services_for_task(pilot.Task("No no no, I want you to build it.", providers.CODEX, ""))
+    receipt = service["build"]({"project": "chess-clone", "request": "Chess clone with easy and hard AI bots"})
+    assert "Started Codex" in receipt
+    job = manager.result()
+    assert "Chess clone with easy and hard AI bots" in manager.runner.call_args.args[2]
+    assert job.state == "done"
 
 
 def test_preview_diagnostics_only_for_the_owned_file(manager, monkeypatch):

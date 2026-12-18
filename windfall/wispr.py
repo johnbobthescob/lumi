@@ -86,17 +86,31 @@ def history_path():
 
 
 def latest_dictation(since):
-    """Newest Flow transcript recorded after `since` (UTC datetime), from its local history."""
+    """Newest finished Flow transcript recorded after `since` (UTC datetime).
+
+    Returns:
+      - non-empty str when Flow has produced text
+      - "" when Flow confirmed empty audio (dismissed or completed empty raw_transcript)
+      - None when no row exists yet or Flow is still transcribing on its servers
+    """
     import sqlite3
     from datetime import datetime
 
     try:
         db = sqlite3.connect(f"file:{history_path()}?mode=ro", uri=True, timeout=0.3)
         try:
-            row = db.execute(
-                "select timestamp, coalesce(nullif(formattedText,''), nullif(pastedText,''), nullif(asrText,''), ''), status "
-                "from History where isArchived = 0 order by timestamp desc limit 1"
-            ).fetchone()
+            try:
+                row = db.execute(
+                    "select timestamp, coalesce(nullif(formattedText,''), nullif(pastedText,''), nullif(asrText,''), ''), "
+                    "status, e2eLatency from History where isArchived = 0 order by timestamp desc limit 1"
+                ).fetchone()
+                has_latency = True
+            except sqlite3.OperationalError:
+                row = db.execute(
+                    "select timestamp, coalesce(nullif(formattedText,''), nullif(pastedText,''), nullif(asrText,''), ''), "
+                    "status from History where isArchived = 0 order by timestamp desc limit 1"
+                ).fetchone()
+                has_latency = False
         finally:
             db.close()
     except Exception:
@@ -109,7 +123,16 @@ def latest_dictation(since):
         return None
     if stamp < since:
         return None
-    return (row[1] or "").strip()
+    text = (row[1] or "").strip()
+    if text:
+        return text
+    status = (row[2] or "").strip().lower()
+    latency = row[3] if has_latency else 0
+    # An in-progress row has status=NULL or e2eLatency=NULL while Flow is still
+    # transcribing longer utterances; return None so FlowTurn keeps waiting.
+    if status == "dismissed" or (status == "raw_transcript" and latency is not None):
+        return ""
+    return None
 
 
 # Seconds of quiet that end an utterance; set from Settings → Pause before sending.
@@ -235,8 +258,9 @@ class FlowTurn:
                 if not stopped_by_user:
                     chord(*HANDS_FREE)
             report("Transcribing • Wispr")
-            deadline = time.monotonic() + 15
-            settled = None
+            deadline = time.monotonic() + 20
+            text_settled = None
+            empty_settled = None
             while time.monotonic() < deadline:
                 check(stop)
                 if recording(self.path):
@@ -246,12 +270,15 @@ class FlowTurn:
                 if self.text and time.monotonic() - self.last_edit > 0.12:
                     return self.text
                 saved = latest_dictation(since)
-                if saved is not None:
-                    settled = settled or time.monotonic()
-                    if saved and time.monotonic() - settled > 1.2:
+                if saved:
+                    empty_settled = None
+                    text_settled = text_settled or time.monotonic()
+                    if time.monotonic() - text_settled > 0.5:
                         return saved  # Flow saved it but the paste never reached the pill
-                    if not saved and time.monotonic() - settled > 0.8:
-                        return ""  # silence or noise: quietly listen again
+                elif saved == "":
+                    empty_settled = empty_settled or time.monotonic()
+                    if time.monotonic() - empty_settled > 0.5:
+                        return ""  # Flow confirmed silence/noise or dismissed: listen again
                 stop.wait(0.04)
             return self.text or ""
         finally:

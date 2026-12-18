@@ -347,3 +347,43 @@ def test_extras_cards_and_knowledge_stamp_keys():
     assert owner.due("knowledge", KNOWLEDGE_EVERY)
     owner.background("Knowledge", lambda: None, stamp_key="knowledge")
     assert not owner.due("knowledge", KNOWLEDGE_EVERY)
+
+
+def test_wispr_latest_dictation_waits_while_transcribing_long_utterance(tmp_path, monkeypatch):
+    import sqlite3
+
+    from windfall import wispr
+
+    db = tmp_path / "flow.sqlite"
+    con = sqlite3.connect(db)
+    con.execute(
+        "create table History (timestamp text, formattedText text, pastedText text, asrText text, "
+        "status text, e2eLatency real, isArchived int)"
+    )
+    # In-progress row while Wispr Flow is still transcribing a long sentence (>800 ms)
+    con.execute("insert into History values ('2026-12-18 11:45:05.303 +00:00', '', '', '', NULL, NULL, 0)")
+    con.commit()
+    monkeypatch.setattr(wispr, "history_path", lambda: str(db))
+    since = dt.datetime(2026, 12, 18, 11, 45, 4)
+    assert wispr.latest_dictation(since) is None
+
+    # Still in progress with raw_transcript and NULL e2eLatency -> still None
+    con.execute("update History set status='raw_transcript', e2eLatency=NULL")
+    con.commit()
+    assert wispr.latest_dictation(since) is None
+
+    # Server finished with genuine silence (e2eLatency set, empty text) -> ""
+    con.execute("update History set status='raw_transcript', e2eLatency=480.0")
+    con.commit()
+    assert wispr.latest_dictation(since) == ""
+
+    # Server finished with formatted long sentence -> returns text
+    con.execute("update History set status='formatted', formattedText='Build me a chess game with easy and hard bots.', e2eLatency=1168.0")
+    con.commit()
+    assert wispr.latest_dictation(since) == "Build me a chess game with easy and hard bots."
+
+    # Explicitly dismissed -> ""
+    con.execute("update History set status='dismissed', formattedText='', pastedText='', asrText='', e2eLatency=NULL")
+    con.commit()
+    assert wispr.latest_dictation(since) == ""
+    con.close()

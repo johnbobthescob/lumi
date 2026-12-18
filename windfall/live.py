@@ -290,7 +290,7 @@ class Live:
         if stop is not self.listening or not self.live or stop.is_set():
             return
         self.listening = None
-        if self.flow_turn:
+        if self.flow_turn and text:
             self.flow_grace = time.monotonic() + 2.5
         self.flow_turn = None
         self.interrupt.clear()
