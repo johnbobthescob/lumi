@@ -4,19 +4,16 @@
     coding agents   a live board of Claude Code / Codex sessions (fed by their hooks
                     through the local API), spoken alerts, and an MCP server so those
                     agents can hand browser work to Lumi
-    knowledge       linked Markdown notes about the user, updated while idle
-    routines        scheduled Markdown routines that only report
+    knowledge       linked Markdown notes about the user
     queue           tasks for later; reminders on context (triggers.py)
     doctor          Test & repair
-    usage           plan-limit meter; background model calls back off near limits
+    usage           plan-limit meter
 
 Everything slow runs on worker threads; Qt objects are touched only on the GUI
-thread (results come back through Relay's queued signals). Background model calls
-use the read-only, tool-free providers.ask. Only an explicit build starts a writer.
+thread (results come back through Relay's queued signals).
 """
 
 import datetime as dt
-import json
 import os
 import re
 import threading
@@ -33,7 +30,6 @@ from .log import log
 from .migration import projects_root
 
 ON, OFF = "On", "Off"
-KNOWLEDGE_EVERY = 12 * 3600
 USAGE_EVERY = 10 * 60
 REPOS_EVERY = 5 * 60  # seconds between PR/CI checks
 AWAY = 10 * 60  # seconds without input that count as "away" for reminders
@@ -97,9 +93,7 @@ class Extras:
         self.relay.bridge_task.connect(self.run_bridge_task)
         self.relay.bridge_notify.connect(self._bridge_notify)
         self.relay.usage.connect(lambda badge: self.tray.setToolTip("Lumi" + (f" · {badge}" if badge else "")))
-        self.jobs = ThreadPoolExecutor(1, thread_name_prefix="Lumi background")  # model calls, one at a time
         self.light = ThreadPoolExecutor(2, thread_name_prefix="Lumi light")  # file and git work
-        self.job_running = False
         self.extra_stamps = {}  # job name -> last monotonic run
         self.bridge_jobs = {}  # bridge task id -> {"status", "result"/"error"}
         self.lane_owners = {}  # id(task) -> ("bridge", id) | ("queue", id)
@@ -137,7 +131,6 @@ class Extras:
             )
         agents_menu.addAction("Copy MCP setup for Claude Code", self.copy_mcp)
         agents_menu.addAction("Add Lumi to Codex (MCP)", self.install_codex_mcp)
-        menu.addAction("Open routines folder", self.open_routines)
         menu.addAction("Test && repair", lambda: self.show_doctor())
         menu.addSeparator()
 
@@ -190,31 +183,10 @@ class Extras:
                 stop()
             except Exception:  # noqa: BLE001, S110 - closing must always finish
                 pass
-        self.jobs.shutdown(wait=False, cancel_futures=True)
         self.light.shutdown(wait=False, cancel_futures=True)
 
     def _stop_api(self):
         self.api.stop()
-
-    # -- background model calls ----------------------------------------------
-
-    def background_ask(self):
-        """A tool-free model call for background work, or None when it shouldn't run now."""
-        from . import usage
-        from .providers import LOCAL, ask
-
-        if self.client == LOCAL or self.status.get(self.client) in ("Install", "Sign in", "Check login"):
-            return None
-        client, model, stop = self.client, self.model_id(), self.dream_stop
-        try:
-            advice = usage.advise(self.catalog or [], {"client": client, "model": model, "limits": usage.limits()})
-            if advice.get("background") is None:
-                log.info("Background work paused: plan limit nearly used")
-                return None
-            model = advice["background"].get("model") or model
-        except Exception:  # noqa: BLE001, S110 - the meter is advisory
-            pass
-        return lambda prompt: ask(client, prompt, None, stop, model)
 
     def idle_now(self):
         from . import desktop as win
@@ -224,39 +196,12 @@ class Extras:
         except Exception:  # noqa: BLE001
             return 0
 
-    def busy_now(self):
-        from . import talk
-
-        return bool(self.work or self.driving or self.session
-                    or self.dreaming or self.checking or self.job_running or talk.busy())
-
     def due(self, name, every):
         last = self.extra_stamps.get(name)
         return last is None or time.monotonic() - last >= every
 
-    def background(self, name, fn, stamp_key=None):
-        """Run one model job on the background worker, never two at once."""
-        if self.job_running:
-            return
-        self.job_running = True
-        self.extra_stamps[stamp_key or name] = time.monotonic()
-
-        def run():
-            from .providers import Stopped
-
-            try:
-                fn()
-            except Stopped:
-                pass
-            except Exception as exc:  # noqa: BLE001 - background work must never disturb the app
-                log.warning("%s failed: %s", name, exc)
-            finally:
-                self.job_running = False
-
-        self.jobs.submit(run)
-
     def extras_tick(self):
-        """Once a minute: routines, the queue, knowledge and the usage meter."""
+        """Once a minute: the queue, reminders, repo alerts and the usage meter."""
         if self.closing:
             return
         now = dt.datetime.now()
@@ -291,23 +236,6 @@ class Extras:
                     self.say_extra(firing.text)
         except Exception as exc:  # noqa: BLE001
             log.warning("Reminders failed: %s", exc)
-        if self.busy_now():
-            return
-        ask = self.background_ask()
-        if ask is None:
-            return
-        try:
-            from . import routines
-
-            pending = routines.due(now, idle)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Routines failed to load: %s", exc)
-            pending = []
-        if pending:
-            self.background("Routines", lambda: self._run_routines(pending, ask, now))
-            return
-        if idle >= 300 and self.due("knowledge", KNOWLEDGE_EVERY):
-            self.background("Knowledge", lambda: self._update_knowledge(ask), stamp_key="knowledge")
 
     def _watch_repos(self, announce=True):
         """Speak when CI or a PR's checks finish, or a review is requested. No model."""
@@ -360,46 +288,6 @@ class Extras:
             self.relay.usage.emit(usage.badge())
         except Exception as exc:  # noqa: BLE001
             log.debug("Usage meter: %s", exc)
-
-    def _context(self):
-        """Named text blocks routines may ask for."""
-        from . import memory, repos, tasks
-
-        def repo_text():
-            cached = getattr(self, "repo_rows", None)
-            if cached:
-                return repos.status_text(cached[:12])
-            return repos.status_text(repos.watch(repos.discover()[:12], github=True))
-
-        return {
-            "memory": lambda: "\n".join(memory.recent(20)) if hasattr(memory, "recent") else "",
-            "repos": repo_text,
-            "agents": self.board.summary,
-            "queue": tasks.summary,
-        }
-
-    def _run_routines(self, pending, ask, now):
-        from . import routines
-
-        context = self._context()
-        for routine in pending:
-            try:
-                result = routines.run(routine, ask, context, now)
-            except Exception as exc:  # noqa: BLE001 - one routine never stops the others
-                log.warning("Routine %s failed: %s", routine.slug, exc)
-                continue
-            if result.text and result.output in ("toast", "card"):
-                self.relay.say.emit(f"{routine.title}: {result.text}")
-
-    def _update_knowledge(self, ask):
-        from . import knowledge, memory
-
-        if knowledge.busy():
-            return
-        days = sorted((memory.folder() / "days").glob("*.md"))[-7:]
-        sources = "\n\n".join(f"{p.stem}\n{p.read_text(encoding='utf-8', errors='replace')}" for p in days)
-        knowledge.update(ask, sources[-14000:], "")
-        log.info("Knowledge: updated")
 
     # -- the task queue and reminders -------------------------------------------
 
@@ -642,15 +530,6 @@ class Extras:
             speak=self.settings.value("speak", talk.HIGHER),
         )
 
-    def open_routines(self):
-        from . import routines
-
-        def run():
-            routines.seed()
-            os.startfile(routines.folder())
-
-        self.light.submit(run)
-
     def extra_setting(self, key, value):
         """Apply a voice-changed extras setting at once (GUI thread)."""
         if key == "builder":
@@ -664,7 +543,6 @@ class Extras:
             "builds": self.svc_builds,
             "queue": self.svc_queue,
             "remind": self.svc_remind,
-            "routine": self.svc_routine,
             "correct": self.svc_correct,
             "usage": self.svc_usage,
         }
@@ -790,24 +668,6 @@ class Extras:
         triggers.add(rule)
         return f"Reminder set: {rule.text}"
 
-    def svc_routine(self, args):
-        from . import routines
-
-        if not args.get("prompt"):
-            return routines.describe()
-        fields = {
-            "title": str(args.get("title") or "Routine")[:80],
-            "schedule": str(args.get("schedule", "")),
-            "prompt": str(args["prompt"])[:2000],
-            "output": args.get("output", "toast") if args.get("output") in ("toast", "note", "file") else "toast",
-            "context": [c for c in args.get("context", []) if c in ("repos", "memory", "agents", "queue")]
-            if isinstance(args.get("context"), list) else [],
-            "quiet_ok": bool(args.get("quiet_ok", False)),
-            "max_chars": 500,
-        }
-        routine = routines.create_from_speech("", lambda _prompt: json.dumps(fields))
-        return f"Routine '{routine.title}' set for {routine.schedule}. It reports only; it never acts."
-
     def svc_correct(self, args):
         from . import knowledge
 
@@ -815,7 +675,7 @@ class Extras:
         if not note:
             raise ValueError("correct needs a note.")
         knowledge.correct(note[:500])
-        return "Saved. Your notes update the next time Lumi is idle."
+        return "Saved your correction."
 
     def svc_usage(self, args):
         from . import usage

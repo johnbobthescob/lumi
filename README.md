@@ -54,7 +54,7 @@ Press **Shift + Caps Lock**, say what you want (*"build me a snake game"*, *"gra
 - **Token-efficient by design.** Compact 1088px screenshots, aggressive thread refresh (`REFRESH_TURNS = 8`) so old screenshots don't snowball your quota, zero-screenshot fast path for casual chat, instant local commands (*"scroll down"*, *"next tab"*, *"open Spotify"*) with zero model call, and smart effort scaling when recovering from tough steps.
 - **Trust modes (`Standard` vs `Full`).** Safe open-source defaults out of the box (`Standard`), plus a user-controlled **Full Trust** switch in Settings for power users who want zero soft-countdown friction on their own machine.
 - **Rust-accelerated hooks & screen capture.** Optional native Rust DLLs (`native/hooks` and `native/fast`) keep global keyboard/mouse hooks lag-free and screenshots snappy, with clean Python fallbacks.
-- **Plan-limit meter, task queue, routines & Test & repair.** Tracks your ChatGPT/Claude usage logs, queues tasks for later, runs optional Markdown routines, and includes a built-in self-diagnostic tool (*"check yourself"*).
+- **Plan-limit meter, task queue & Test & repair.** Tracks your ChatGPT/Claude usage logs, queues tasks for later, and includes a built-in self-diagnostic tool (*"check yourself"*).
 
 ---
 

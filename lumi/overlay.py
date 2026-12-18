@@ -758,8 +758,7 @@ def preferences(w):
     d.body.addLayout(personal)
     if hasattr(w, "open_view"):
         extra = box(None)
-        extra.addWidget(button("What it knows", lambda: (d.reject(), w.open_view("knowledge")), "", tip="The knowledge folder Lumi builds from your days"), 1)
-        extra.addWidget(button("Routines", lambda: (d.reject(), w.open_routines()), "", tip="Markdown routines Lumi runs on a schedule"), 1)
+        extra.addWidget(button("What it knows", lambda: (d.reject(), w.open_view("knowledge")), "", tip="View and edit your knowledge notes"), 1)
         extra.addWidget(button("Test & repair", lambda: (d.reject(), w.show_doctor()), "", tip="Check every part of Lumi and fix what it can"), 1)
         d.body.addLayout(extra)
     d.body.addWidget(button("Models and accounts", lambda: (d.reject(), w.connections()), "cpu"))
