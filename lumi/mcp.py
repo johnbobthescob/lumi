@@ -51,6 +51,8 @@ class Bridge:
 
     def __init__(self, server, *, status, recall, screen, start_task, task_result, notify):
         def start(_, data):
+            if data.keys() != {"prompt"}:
+                raise ValueError("Browser tasks accept only a prompt")
             return {"id": _id(start_task(_string(data, "prompt")))}
 
         def result(path, _):

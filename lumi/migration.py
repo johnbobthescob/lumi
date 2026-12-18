@@ -4,7 +4,9 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -13,8 +15,18 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings
 
-from . import agents, mcp
+from . import agents, api, mcp
 from .log import log, setup
+from .private import check_path, protect
+
+_RECORDER = re.compile(r"(?:timeline|activity)[^/\\]*\.(?:db|sqlite3?)(?:[-.].*)?", re.I)
+
+
+def _skip(directory, names):
+    # Leave credentials and the retired recorder (including WAL/SHM files) behind.
+    return [name for name in names if _RECORDER.fullmatch(name)
+            or name.casefold() in {"api.json", "api-header.txt"}
+            or (Path(directory) / name).lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT]
 
 
 def projects_root():
@@ -27,10 +39,21 @@ def _profile(root):
     old, new = root / "Windfall", root / "Lumi"
     if new.exists() or not old.is_dir():
         return False
+    check_path(old)
     # Publish only a complete copy. A locked file leaves the original intact for retry.
     with tempfile.TemporaryDirectory(dir=root) as temp:
+        protect(Path(temp), directory=True)
         stage = Path(temp) / "Lumi"
-        shutil.copytree(old, stage, symlinks=True)
+        shutil.copytree(old, stage, symlinks=True, ignore=_skip)
+        protect(stage, directory=True)
+        # Keep the installed hooks' port so startup can refresh it on a conflict.
+        try:
+            port = api.settings(old / "api.json")["port"]
+        except (OSError, ValueError):
+            pass
+        else:
+            data = json.dumps({"port": port, "token": secrets.token_hex(32)})
+            api.atomic_write(stage / "api.json", data.encode(), private=True)
         for suffix in ("log", "log.1"):
             source = stage / f"windfall.{suffix}"
             if source.is_file() and not (stage / f"lumi.{suffix}").exists():
@@ -129,12 +152,30 @@ def _claude(path):
 
 
 def migrate(settings):
-    if settings.contains("profileMigrated"):
-        return
-    copied = [key for key in ("APPDATA", "LOCALAPPDATA") if _profile(Path(os.environ[key]))]
+    migrated = settings.contains("profileMigrated")
+    copied = []
+    removed = 0
+    for key in ("APPDATA", "LOCALAPPDATA"):
+        root = Path(os.environ[key])
+        if not migrated and _profile(root):
+            copied.append(key)
+        folder = root / "Lumi"
+        protect(folder, directory=True)
+        # Earlier upgrades copied the recorder into the profile root.
+        for path in folder.iterdir():
+            if _RECORDER.fullmatch(path.name) and path.is_file():
+                check_path(path)
+                path.unlink()
+                removed += 1
+            elif path.name.casefold() in {"api.json", "api-header.txt"}:
+                protect(path)
     setup()
+    if removed:
+        log.info("Removed %d legacy activity database files", removed)
+    if migrated:
+        return
     for key in copied:
-        log.info("Copied Windfall data in %s", key)
+        log.info("Copied Windfall data in %s, excluding activity databases and API tokens", key)
     _settings(QSettings("Windfall", "Windows"), settings)
     old = projects_root()
     if old.name == "Windfall Projects":

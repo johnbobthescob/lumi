@@ -1,11 +1,12 @@
 import json
+import logging
 import tomllib
 from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings
 
-from lumi import agents, mcp, migration
+from lumi import agents, api, mcp, migration
 
 
 def test_profile(tmp_path):
@@ -19,6 +20,46 @@ def test_profile(tmp_path):
     assert not migration._profile(tmp_path)
     assert new.read_text() == "new"
     assert (old / "windfall.log").read_text() == "old"
+
+
+def test_profile_drops_recorder_and_credentials(tmp_path):
+    old, new = tmp_path / "Windfall", tmp_path / "Lumi"
+    old.mkdir()
+    token = "x" * 64
+    (old / "api.json").write_text(json.dumps({"port": 51234, "token": token}))
+    (old / "api-header.txt").write_text(token)
+    databases = ["timeline.db", "timeline.db-wal", "timeline.db-shm", "Timeline-old.sqlite3-journal",
+                 "activity.sqlite", "timeline.db.bak"]
+    for name in databases:
+        (old / name).touch()
+    (old / "notes.txt").write_text("kept")
+    assert migration._profile(tmp_path)
+    assert all((old / name).exists() and not (new / name).exists() for name in databases)
+    assert not (new / "api-header.txt").exists()
+    settings = api.settings(new / "api.json")
+    assert settings["port"] == 51234 and settings["token"] != token
+    assert (new / "notes.txt").read_text() == "kept"
+    assert api.settings(old / "api.json")["token"] == token
+
+
+def test_cleanup_after_previous_migration(tmp_path, monkeypatch, caplog):
+    settings = QSettings(str(tmp_path / "new.ini"), QSettings.IniFormat)
+    settings.setValue("profileMigrated", True)
+    monkeypatch.setattr(migration, "setup", lambda: None)
+    for key in ("APPDATA", "LOCALAPPDATA"):
+        root = tmp_path / key
+        monkeypatch.setenv(key, str(root))
+        for name in ("Lumi", "Windfall"):
+            folder = root / name
+            folder.mkdir(parents=True)
+            for file in ("timeline.db", "timeline.db-wal", "timeline-2026.sqlite-shm", "unrelated.db"):
+                (folder / file).touch()
+    with caplog.at_level(logging.INFO, logger="lumi"):
+        migration.migrate(settings)
+    assert "Removed 6 legacy activity database files" in caplog.text
+    for key in ("APPDATA", "LOCALAPPDATA"):
+        assert [f.name for f in (tmp_path / key / "Lumi").iterdir()] == ["unrelated.db"]
+        assert len(list((tmp_path / key / "Windfall").iterdir())) == 4
 
 
 def test_failed_copy(tmp_path, monkeypatch):

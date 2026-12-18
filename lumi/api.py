@@ -11,9 +11,9 @@ import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from .log import log
+from .private import atomic_write, check_path, protect
 
 HOST = "127.0.0.1"
 PORT = 47390
@@ -33,8 +33,10 @@ def header_path():
     return folder() / "api-header.txt"
 
 
-def settings():
-    data = json.loads((folder() / "api.json").read_text(encoding="utf-8"))
+def settings(path=None):
+    path = path or folder() / "api.json"
+    check_path(path)
+    data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("Invalid Lumi settings")  # noqa: TRY004
     port, token = data.get("port"), data.get("token")
@@ -43,17 +45,6 @@ def settings():
     if not isinstance(token, str) or len(token) < 32 or not token.isascii() or not token.isalnum():
         raise ValueError("Invalid Lumi token")
     return data
-
-
-def atomic_write(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        tmp = Path(f.name)
-    try:
-        tmp.write_bytes(data)
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 class _Server(ThreadingHTTPServer):
@@ -87,10 +78,16 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _handle(self):
         app = self.server.app
-        token = self.headers.get(HEADER, "")
-        if not token.isascii() or not secrets.compare_digest(token, app.token):
-            return self._reply(401, {"error": "Unauthorized"})
+        hosts = self.headers.get_all("Host", [])
+        if ("Origin" in self.headers or len(hosts) != 1
+                or hosts[0].lower() not in (f"{HOST}:{app.port}", f"localhost:{app.port}")):
+            return self._reply(403, {"error": "Loopback clients only"})
         path = self.path.partition("?")[0]
+        token = self.headers.get(HEADER, "")
+        hook = self.command == "POST" and path in ("/hook/claude", "/hook/codex")
+        if not token.isascii() or not (secrets.compare_digest(token, app.token)
+                                       or hook and secrets.compare_digest(token, app.hook_token)):
+            return self._reply(401, {"error": "Unauthorized"})
         handler = app.lookup(self.command, path)
         if not handler:
             return self._reply(404, {"error": "Unknown route"})
@@ -142,11 +139,12 @@ class API:
         with self._lock:
             if self.server:
                 return self.port
+            protect(folder(), directory=True)
             try:
-                saved = settings()
+                saved_port = settings()["port"]
             except (OSError, ValueError):
-                saved = {"port": PORT, "token": secrets.token_hex(32)}
-            first = saved["port"] if port is None else port
+                saved_port = PORT
+            first = saved_port if port is None else port
             for candidate in range(first, min(first + 32, 65536)):
                 try:
                     server = _Server((HOST, candidate), _Handler)
@@ -157,11 +155,12 @@ class API:
             else:
                 raise ValueError("Invalid port")
             server.app = self
-            self.port, self.token = server.server_port, saved["token"]
+            self.port = server.server_port
+            self.token, self.hook_token = secrets.token_hex(32), secrets.token_hex(32)
             try:
-                atomic_write(header_path(), f"{HEADER}: {self.token}\n".encode())
+                atomic_write(header_path(), f"{HEADER}: {self.hook_token}\n".encode(), private=True)
                 data = json.dumps({"port": self.port, "token": self.token})
-                atomic_write(folder() / "api.json", data.encode())
+                atomic_write(folder() / "api.json", data.encode(), private=True)
                 self.thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
                 self.thread.start()
                 self.server = server

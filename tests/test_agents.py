@@ -67,6 +67,10 @@ def test_claude_real_stdin():
     try:
         agents.install("claude")
         hook = json.loads(agents.claude_path().read_bytes())["hooks"]["Stop"][0]["hooks"][0]
+        previous = server.hook_token
+        server.stop()
+        server.start()
+        assert previous != server.hook_token
         data = {"session_id": "s", "hook_event_name": "Stop", "last_assistant_message": "ok"}
         run = subprocess.run(
             [hook["command"], *hook["args"]],
@@ -89,6 +93,10 @@ def test_codex_notify_real_curl():
     try:
         agents.install("codex")
         command = tomllib.loads(agents.codex_path().read_text(encoding="utf-8"))["notify"]
+        previous = server.hook_token
+        server.stop()
+        server.start()
+        assert previous != server.hook_token
         for turn in ("1", "1", "2"):
             data = {
                 "type": "agent-turn-complete",

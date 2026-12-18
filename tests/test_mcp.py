@@ -128,6 +128,9 @@ def test_invalid_calls(bridge):
         mcp.request("/notify", {"message": "x", "speak": 1})
     with pytest.raises(RuntimeError, match="400"):
         mcp.request("/task/../status")
+    for key in ("workspace", "settings", "setting", "consent"):
+        with pytest.raises(RuntimeError, match="400"):
+            mcp.request("/task", {"prompt": "check", key: "Whole screen"})
     assert bridge == []
 
 
