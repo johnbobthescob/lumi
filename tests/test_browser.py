@@ -1,5 +1,6 @@
 """Lumi's own browser, with a fake DevTools connection. No browser, input or network."""
 
+import socket
 import threading
 from unittest.mock import Mock
 
@@ -63,7 +64,8 @@ class FakeBrowser:
 
 
 @pytest.fixture
-def desk():
+def desk(monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("93.184.216.34", 443))])
     d = BrowserDesk((1920, 0, 3840, 1080), FakeBrowser())
     with d:
         yield d
@@ -129,7 +131,8 @@ def test_go_navigates_without_an_address_bar(desk):
 def test_a_full_task_runs_in_the_browser(desk):
     class Chat:
         primed = False
-        prompts = []
+        def __init__(self):
+            self.prompts = []
 
         def ask(self, prompt, image, stop, audio=None, on_text=None):
             self.prompts.append(prompt)
@@ -185,3 +188,25 @@ def test_a_busy_page_is_a_failed_step_not_a_dead_task():
     assert b.ws is None
     with pytest.raises(RuntimeError, match="isn't connected"):
         b.call("Page.captureScreenshot")
+
+
+def test_consent_is_scoped_by_workspace_and_provider(monkeypatch):
+    from lumi import drive
+
+    saved = {"desktop_consent": True}
+    owner = Mock(client=CODEX, consent=set())
+    owner.settings.value.side_effect = lambda k, default, *args: saved.get(k, default)
+    owner.settings.setValue.side_effect = saved.__setitem__
+    sheet = Mock()
+    sheet.return_value.exec.side_effect = [True, False, True, False]
+    monkeypatch.setattr(drive, "Sheet", sheet)
+    monkeypatch.setattr(drive, "button", Mock())
+    assert Drive.authorize_display(owner)
+    owner.consent.clear()
+    assert Drive.authorize_display(owner)
+    saved["workspace"] = config.SCREEN_MODE
+    assert not Drive.authorize_display(owner)
+    assert Drive.authorize_display(owner)
+    owner.client = "Claude Code"
+    assert not Drive.authorize_display(owner)
+    assert sheet.call_count == 4

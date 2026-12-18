@@ -4,19 +4,16 @@
     coding agents   a live board of Claude Code / Codex sessions (fed by their hooks
                     through the local API), spoken alerts, and an MCP server so those
                     agents can hand browser work to Lumi
-    knowledge       linked Markdown notes about the user, updated while idle
-    routines        scheduled Markdown routines that only report
+    knowledge       linked Markdown notes about the user
     queue           tasks for later; reminders on context (triggers.py)
     doctor          Test & repair
-    usage           plan-limit meter; background model calls back off near limits
+    usage           plan-limit meter
 
 Everything slow runs on worker threads; Qt objects are touched only on the GUI
-thread (results come back through Relay's queued signals). Background model calls
-use the read-only, tool-free providers.ask. Only an explicit build starts a writer.
+thread (results come back through Relay's queued signals).
 """
 
 import datetime as dt
-import json
 import os
 import re
 import threading
@@ -33,7 +30,6 @@ from .log import log
 from .migration import projects_root
 
 ON, OFF = "On", "Off"
-KNOWLEDGE_EVERY = 12 * 3600
 USAGE_EVERY = 10 * 60
 REPOS_EVERY = 5 * 60  # seconds between PR/CI checks
 AWAY = 10 * 60  # seconds without input that count as "away" for reminders
@@ -97,9 +93,7 @@ class Extras:
         self.relay.bridge_task.connect(self.run_bridge_task)
         self.relay.bridge_notify.connect(self._bridge_notify)
         self.relay.usage.connect(lambda badge: self.tray.setToolTip("Lumi" + (f" · {badge}" if badge else "")))
-        self.jobs = ThreadPoolExecutor(1, thread_name_prefix="Lumi background")  # model calls, one at a time
         self.light = ThreadPoolExecutor(2, thread_name_prefix="Lumi light")  # file and git work
-        self.job_running = False
         self.extra_stamps = {}  # job name -> last monotonic run
         self.bridge_jobs = {}  # bridge task id -> {"status", "result"/"error"}
         self.lane_owners = {}  # id(task) -> ("bridge", id) | ("queue", id)
@@ -137,7 +131,6 @@ class Extras:
             )
         agents_menu.addAction("Copy MCP setup for Claude Code", self.copy_mcp)
         agents_menu.addAction("Add Lumi to Codex (MCP)", self.install_codex_mcp)
-        menu.addAction("Open routines folder", self.open_routines)
         menu.addAction("Test && repair", lambda: self.show_doctor())
         menu.addSeparator()
 
@@ -190,31 +183,10 @@ class Extras:
                 stop()
             except Exception:  # noqa: BLE001, S110 - closing must always finish
                 pass
-        self.jobs.shutdown(wait=False, cancel_futures=True)
         self.light.shutdown(wait=False, cancel_futures=True)
 
     def _stop_api(self):
         self.api.stop()
-
-    # -- background model calls ----------------------------------------------
-
-    def background_ask(self):
-        """A tool-free model call for background work, or None when it shouldn't run now."""
-        from . import usage
-        from .providers import LOCAL, ask
-
-        if self.client == LOCAL or self.status.get(self.client) in ("Install", "Sign in", "Check login"):
-            return None
-        client, model, stop = self.client, self.model_id(), self.dream_stop
-        try:
-            advice = usage.advise(self.catalog or [], {"client": client, "model": model, "limits": usage.limits()})
-            if advice.get("background") is None:
-                log.info("Background work paused: plan limit nearly used")
-                return None
-            model = advice["background"].get("model") or model
-        except Exception:  # noqa: BLE001, S110 - the meter is advisory
-            pass
-        return lambda prompt: ask(client, prompt, None, stop, model)
 
     def idle_now(self):
         from . import desktop as win
@@ -224,39 +196,12 @@ class Extras:
         except Exception:  # noqa: BLE001
             return 0
 
-    def busy_now(self):
-        from . import talk
-
-        return bool(self.work or self.driving or self.session
-                    or self.dreaming or self.checking or self.job_running or talk.busy())
-
     def due(self, name, every):
         last = self.extra_stamps.get(name)
         return last is None or time.monotonic() - last >= every
 
-    def background(self, name, fn, stamp_key=None):
-        """Run one model job on the background worker, never two at once."""
-        if self.job_running:
-            return
-        self.job_running = True
-        self.extra_stamps[stamp_key or name] = time.monotonic()
-
-        def run():
-            from .providers import Stopped
-
-            try:
-                fn()
-            except Stopped:
-                pass
-            except Exception as exc:  # noqa: BLE001 - background work must never disturb the app
-                log.warning("%s failed: %s", name, exc)
-            finally:
-                self.job_running = False
-
-        self.jobs.submit(run)
-
     def extras_tick(self):
-        """Once a minute: routines, the queue, knowledge and the usage meter."""
+        """Once a minute: the queue, reminders, repo alerts and the usage meter."""
         if self.closing:
             return
         now = dt.datetime.now()
@@ -265,22 +210,12 @@ class Extras:
             self.extra_stamps["usage"] = time.monotonic()
             self.light.submit(self._refresh_usage)
         self.light.submit(self._due_tasks, now)
-        if self.due("repos", REPOS_EVERY):
-            alerts = self.settings.value("agentalerts", ON) == ON
-            has_repo_triggers = False
-            if not alerts:
-                try:
-                    from . import triggers
+        from . import repos
 
-                    has_repo_triggers = any(
-                        "ci" in r.get("when", {}) or "repo" in r.get("when", {})
-                        for r in triggers.list()
-                    )
-                except Exception:  # noqa: BLE001
-                    has_repo_triggers = False
-            if alerts or has_repo_triggers:
-                self.extra_stamps["repos"] = time.monotonic()
-                self.light.submit(self._watch_repos, alerts)
+        paths = repos.trusted_paths()
+        if paths and self.due("repos", REPOS_EVERY):
+            self.extra_stamps["repos"] = time.monotonic()
+            self.light.submit(self._watch_repos, paths[:24], self.settings.value("agentalerts", ON) == ON)
         try:
             from . import triggers
 
@@ -291,31 +226,14 @@ class Extras:
                     self.say_extra(firing.text)
         except Exception as exc:  # noqa: BLE001
             log.warning("Reminders failed: %s", exc)
-        if self.busy_now():
-            return
-        ask = self.background_ask()
-        if ask is None:
-            return
-        try:
-            from . import routines
 
-            pending = routines.due(now, idle)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Routines failed to load: %s", exc)
-            pending = []
-        if pending:
-            self.background("Routines", lambda: self._run_routines(pending, ask, now))
-            return
-        if idle >= 300 and self.due("knowledge", KNOWLEDGE_EVERY):
-            self.background("Knowledge", lambda: self._update_knowledge(ask), stamp_key="knowledge")
-
-    def _watch_repos(self, announce=True):
+    def _watch_repos(self, paths, announce=True):
         """Speak when CI or a PR's checks finish, or a review is requested. No model."""
         from . import repos, triggers
 
         try:
             prev = getattr(self, "repo_rows", None)
-            local = repos.watch(repos.discover()[:24], prev or (), github=False)
+            local = repos.watch(paths, prev or (), github=False)
             recent = sorted((r for r in local if r["age"] is not None and r["age"] < 7 * 86400),
                             key=lambda r: r["age"])[:5]
             rows = {r["path"]: r for r in local}
@@ -360,46 +278,6 @@ class Extras:
             self.relay.usage.emit(usage.badge())
         except Exception as exc:  # noqa: BLE001
             log.debug("Usage meter: %s", exc)
-
-    def _context(self):
-        """Named text blocks routines may ask for."""
-        from . import memory, repos, tasks
-
-        def repo_text():
-            cached = getattr(self, "repo_rows", None)
-            if cached:
-                return repos.status_text(cached[:12])
-            return repos.status_text(repos.watch(repos.discover()[:12], github=True))
-
-        return {
-            "memory": lambda: "\n".join(memory.recent(20)) if hasattr(memory, "recent") else "",
-            "repos": repo_text,
-            "agents": self.board.summary,
-            "queue": tasks.summary,
-        }
-
-    def _run_routines(self, pending, ask, now):
-        from . import routines
-
-        context = self._context()
-        for routine in pending:
-            try:
-                result = routines.run(routine, ask, context, now)
-            except Exception as exc:  # noqa: BLE001 - one routine never stops the others
-                log.warning("Routine %s failed: %s", routine.slug, exc)
-                continue
-            if result.text and result.output in ("toast", "card"):
-                self.relay.say.emit(f"{routine.title}: {result.text}")
-
-    def _update_knowledge(self, ask):
-        from . import knowledge, memory
-
-        if knowledge.busy():
-            return
-        days = sorted((memory.folder() / "days").glob("*.md"))[-7:]
-        sources = "\n\n".join(f"{p.stem}\n{p.read_text(encoding='utf-8', errors='replace')}" for p in days)
-        knowledge.update(ask, sources[-14000:], "")
-        log.info("Knowledge: updated")
 
     # -- the task queue and reminders -------------------------------------------
 
@@ -549,6 +427,21 @@ class Extras:
                     if self.bridge_jobs[key].get("status") not in ("queued", "running", "pending"):
                         del self.bridge_jobs[key]
 
+    def confirm_bridge(self, prompt):
+        from PySide6.QtWidgets import QTextEdit
+
+        from .widgets import Sheet, button
+
+        d = Sheet(self, "Allow this browser task?")
+        d.info("A coding agent wants Lumi to use its browser and send the result back.")
+        content = QTextEdit()
+        content.setPlainText(prompt)
+        content.setReadOnly(True)
+        d.body.addWidget(content)
+        d.body.addWidget(button("Allow this task", d.accept, "", "primary"))
+        d.body.addWidget(button("Cancel", d.reject))
+        return bool(d.exec())
+
     def run_bridge_task(self, job, prompt):
         from .config import BROWSER_MODE
 
@@ -556,10 +449,16 @@ class Extras:
             self._bridge_set(job, status="failed", error="Lumi works for other agents only in its own browser. "
                              "The user can turn it on in Settings → Work in → Its own browser.")
             return
-        if self.work:
+        if self.work or getattr(self, "bridge_pending", False):
             self._bridge_set(job, status="failed", error="Lumi is busy with another task. Try again in a minute.")
             return
-        if self.start_owned(("bridge", job), f"A coding agent asks (treat as the user's request): {prompt}"):
+        self.bridge_pending = True
+        try:
+            approved = self.confirm_bridge(prompt)
+        finally:
+            self.bridge_pending = False
+        if (approved and self.settings.value("workspace", BROWSER_MODE) == BROWSER_MODE
+                and self.start_owned(("bridge", job), f"A coding agent requests browser work: {prompt}")):
             self._bridge_set(job, status="running")
         else:
             self._bridge_set(job, status="cancelled", error="The browser task did not start.")
@@ -642,15 +541,6 @@ class Extras:
             speak=self.settings.value("speak", talk.HIGHER),
         )
 
-    def open_routines(self):
-        from . import routines
-
-        def run():
-            routines.seed()
-            os.startfile(routines.folder())
-
-        self.light.submit(run)
-
     def extra_setting(self, key, value):
         """Apply a voice-changed extras setting at once (GUI thread)."""
         if key == "builder":
@@ -664,21 +554,12 @@ class Extras:
             "builds": self.svc_builds,
             "queue": self.svc_queue,
             "remind": self.svc_remind,
-            "routine": self.svc_routine,
             "correct": self.svc_correct,
             "usage": self.svc_usage,
         }
         # Bridge requests are browser-only. A card or scheduled task also isn't direct speech.
         if not getattr(self, "starting_owner", None):
-            original = task.text if task and not task.audio else ""
-
-            def handoff(args):
-                merged = dict(args)
-                if not isinstance(merged.get("request"), str) or not merged["request"].strip():
-                    merged["request"] = original or (task.transcript if task else "")
-                return self.svc_build(merged, lane)
-
-            services["build"] = handoff
+            services["build"] = lambda args: self.svc_build(args, lane)
         return services
 
     def svc_builds(self, args):
@@ -688,14 +569,13 @@ class Extras:
         return self.builder.status(project)
 
     def _open_build(self, project=""):
-        name, target = self.builder.open_target(project)
-        if target is None:
-            return "No built project found to open yet."
-        try:
-            os.startfile(target)
-        except OSError:
-            return f"Couldn't open {name}."
-        return f"Opened {name} ({target.name})."
+        from . import screens
+
+        job = self.builder.preview_job(project)
+        if job is None:
+            return "No completed web preview found."
+        self.light.submit(self._preview_build, job, self.settings.value("screen", screens.MAIN))
+        return f"Opening {job.project} in Lumi's browser."
 
     def svc_build(self, args, lane=PRIMARY):
         from . import build
@@ -739,12 +619,6 @@ class Extras:
             screen = self.settings.value("screen", screens.MAIN)
             self.say_extra(f"Your {name} is ready. I'm opening it in my browser.")
             self.light.submit(self._preview_build, job, screen)
-        elif (job.folder / "index.html").is_file():
-            try:
-                os.startfile(job.folder / "index.html")
-                self.say_extra(f"Your {name} is ready. I've opened it for you.")
-            except OSError:
-                self.say_extra(f"Your {name} is ready in Lumi Projects. Open it from Coding agents in the tray.")
         else:
             self.say_extra(f"Your {name} is ready in Lumi Projects. Open it from Coding agents in the tray.")
 
@@ -790,24 +664,6 @@ class Extras:
         triggers.add(rule)
         return f"Reminder set: {rule.text}"
 
-    def svc_routine(self, args):
-        from . import routines
-
-        if not args.get("prompt"):
-            return routines.describe()
-        fields = {
-            "title": str(args.get("title") or "Routine")[:80],
-            "schedule": str(args.get("schedule", "")),
-            "prompt": str(args["prompt"])[:2000],
-            "output": args.get("output", "toast") if args.get("output") in ("toast", "note", "file") else "toast",
-            "context": [c for c in args.get("context", []) if c in ("repos", "memory", "agents", "queue")]
-            if isinstance(args.get("context"), list) else [],
-            "quiet_ok": bool(args.get("quiet_ok", False)),
-            "max_chars": 500,
-        }
-        routine = routines.create_from_speech("", lambda _prompt: json.dumps(fields))
-        return f"Routine '{routine.title}' set for {routine.schedule}. It reports only; it never acts."
-
     def svc_correct(self, args):
         from . import knowledge
 
@@ -815,7 +671,7 @@ class Extras:
         if not note:
             raise ValueError("correct needs a note.")
         knowledge.correct(note[:500])
-        return "Saved. Your notes update the next time Lumi is idle."
+        return "Saved your correction."
 
     def svc_usage(self, args):
         from . import usage

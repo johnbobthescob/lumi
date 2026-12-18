@@ -106,7 +106,7 @@ def command(agent, exe, folder):
             "-c", 'windows.sandbox="unelevated"',
             "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
             "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
-            "-c", "mcp_servers={}", "--disable", "hooks", "--disable", "plugins", "--disable", "apps", "-",
+            *providers.codex_restrictions(writer=True), "-",
         ]
     if agent == "claude":
         return [
@@ -326,26 +326,17 @@ class Builder:
         if not closed:
             self.finished(job)
 
-    def open_target(self, name=""):
-        """Return (project, Path) to index.html or project folder for a completed build, else (None, None)."""
+    def preview_job(self, name=""):
+        """Resolve a completed project for an isolated preview, including previous sessions."""
         project = slug(name) if name else ""
         with self._lock:
             for job in reversed(self._jobs.values()):
-                if project and job.project != project:
-                    continue
-                page = job.folder / "index.html"
-                if page.is_file():
-                    return job.project, page
-                if job.folder.is_dir():
-                    return job.project, job.folder
+                if not project or job.project == project:
+                    return job if job.state == "done" and job.entry() else None
         if project:
-            folder = (self.root or projects_root()) / project
-            page = folder / "index.html"
-            if page.is_file():
-                return project, page
-            if folder.is_dir():
-                return project, folder
-        return None, None
+            job = Build(project, (self.root or projects_root()) / project, "", PRIMARY, state="done")
+            return job if job.entry() else None
+        return None
 
     def status(self, name=""):
         project = slug(name) if name else ""

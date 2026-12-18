@@ -116,7 +116,7 @@ class KnowledgeView(QDialog):
                 self._notes = notes
             self._filter()
         self._controls()
-        self.status.setText(error or ("" if self._notes else "No notes yet. Reload after the first idle update."))
+        self.status.setText(error or ("" if self._notes else "No notes yet."))
 
     def _filter(self):
         term = self.search.text().strip().casefold()

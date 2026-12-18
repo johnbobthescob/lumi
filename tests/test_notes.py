@@ -74,10 +74,10 @@ def test_remember_saves_and_notes_reach_the_model_once(file):
         [{"say": "Hi.", "next": "answer"}],
         [{"say": "Hi again.", "next": "answer"}],
     ])
-    assert Task("from now on no emojis in discord", CODEX, "terra", conversation=chat).run(Desk(view), lambda *a: None, None).message == "Noted."
-    assert notes.parse(notes.read()) == [("Discord", "never use emojis")]
+    assert Task("from now on no emojis in discord", CODEX, "terra", conversation=chat).run(Desk(view), lambda *a: None, lambda *a: True).message == "Noted."
+    assert notes.parse(notes.read()) == [("Discord", "[model-suggested] never use emojis")]
     Task("hi", CODEX, "terra", conversation=chat, instant=False).run(Desk(view), lambda *a: None, None)
     Task("hi", CODEX, "terra", conversation=chat, instant=False).run(Desk(view), lambda *a: None, None)
-    assert "In Discord: never use emojis" in chat.prompts[1] and "never use emojis" not in chat.prompts[2]
+    assert "In Discord: [model-suggested] never use emojis" in chat.prompts[1] and "never use emojis" not in chat.prompts[2]
     with pytest.raises(ValueError):
         parse_line({"do": "remember", "note": ""}, (10, 10))

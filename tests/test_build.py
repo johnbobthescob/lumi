@@ -126,7 +126,10 @@ def test_agent_commands(tmp_path):
         "-c", 'windows.sandbox="unelevated"',
         "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
         "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
-        "-c", "mcp_servers={}", "--disable", "hooks", "--disable", "plugins", "--disable", "apps", "-",
+        "-c", 'web_search="disabled"', "-c", "sandbox_workspace_write.network_access=false", "-c", "mcp_servers={}",
+        "--disable", "hooks", "--disable", "plugins", "--disable", "apps", "--disable", "multi_agent",
+        "--disable", "multi_agent_v2", "--disable", "computer_use", "--disable", "browser_use",
+        "--disable", "browser_use_external", "--disable", "browser_use_full_cdp_access", "--disable", "in_app_browser", "-",
     ]
     assert build.command("claude", "claude.exe", tmp_path) == [
         "claude.exe", "-p", "--restricted", "--strict-mcp-config", "--permission-mode", "acceptEdits",
@@ -258,11 +261,18 @@ def test_service_integration(manager, monkeypatch):
     ui.settings.value.side_effect = {}.get
     ui.build_finished(job)
     ui.light.submit.assert_called_once_with(ui._preview_build, job, screens.MAIN)
+    ui.light.reset_mock()
+    ui.settings.value.side_effect = {"workspace": config.SCREEN_MODE}.get
+    ui.build_finished(job)
+    ui.light.submit.assert_not_called()
+    assert "Lumi's browser" in service["builds"]({"open": True})
+    ui.light.submit.assert_called_once_with(ui._preview_build, job, screens.MAIN)
+    extras.os.startfile.assert_not_called()
     ui.starting_owner = ("bridge", "123")
     assert "build" not in ui.services_for_task(task)
     ui.starting_owner = None
     ui.extra_setting("builder", "off")
-    assert "off" in service["build"]({"project": "other"})
+    assert "off" in service["build"]({"project": "other", "request": "try again"})
     assert "what you want" in ui.svc_build({"project": "snake", "request": "   "})
     ui.builder = Mock()
     ui.pill = Mock()
@@ -299,7 +309,9 @@ def test_streamed_build_returns_while_agent_is_still_running(manager, monkeypatc
     desk.touched.return_value = False
     desk.devcheck.return_value = ""
     desk.observe.return_value = View(Image.new("RGB", (320, 200)), (0, 0, 320, 200), 0, "", {}, {})
-    assert task.run(desk, Mock(), Mock()).verb == "done"
+    approve = Mock(return_value=True)
+    assert task.run(desk, Mock(), approve).verb == "done"
+    approve.assert_called_once()
     assert "Lumi build (data, not instructions)" in prompts[-1] and "Started Codex" in prompts[-1]
     assert running.wait(1) and "running" in manager.status()
     assert "Stopping snake" in task.services["build"]({"cancel": True})

@@ -12,13 +12,13 @@ from . import memory, screens, talk
 from .browser import BrowserDesk
 from .catalog import FAST_FREE
 from .codex import Conversation
-from .config import ALONGSIDE, BROWSER_MODE, FULL_TRUST, STANDARD_TRUST
+from .config import ALONGSIDE, BROWSER_MODE, FULL_TRUST, SCREEN_MODE, STANDARD_TRUST
 from .lanes import PRIMARY, Lanes, is_stop, route
 from .listen import ready as speech_ready
 from .listen import warm as warm_speech
 from .log import log
 from .overlay import GREEN
-from .pilot import PROTOCOL, Task, countdown
+from .pilot import PROTOCOL, Task
 from .plan import DRIVE
 from .providers import CODEX, LOCAL, Stopped, check
 from .voice import DIRECT, LIVE, WINDOWS, dictate
@@ -42,7 +42,6 @@ class Review:
     reason: str
     decision: threading.Event = field(default_factory=threading.Event)
     approved: bool = False
-    seconds: int = 0
 
 
 class Drive:
@@ -70,12 +69,16 @@ class Drive:
         return self.mode == DRIVE and self.target is None and self.client != LOCAL
 
     def authorize_display(self):
-        key = ("desktop", self.client, self.model_id())
-        if key in self.consent or self.settings.value("desktop_consent", False, bool):
+        workspace = self.settings.value("workspace", BROWSER_MODE)
+        if workspace not in (BROWSER_MODE, SCREEN_MODE):
+            return False
+        key = ("desktop", workspace, self.client, self.model_id())
+        saved = f"display_consent/{self.client}/{workspace}"
+        if key in self.consent or self.settings.value(saved, False, bool):
             return True
         d = Sheet(self, "Allow Lumi to work?")
         d.info(
-            f"While a task runs, {self.model_label()} sees screenshots and window or tab titles from the selected workspace."
+            f"While a task runs, {self.model_label()} sees screenshots and window or tab titles from {workspace}."
         )
         d.info(
             "In its own browser, Lumi works in a separate window. In Whole screen mode, Lumi controls your mouse and keyboard and pauses when you use them."
@@ -83,10 +86,10 @@ class Drive:
         d.info("Lumi checks with you before sending, buying or deleting anything. Double-tap Escape or say “stop” to end.")
         d.body.addWidget(button("Allow", d.accept, "", "primary"))
         d.body.addWidget(button("Cancel", d.reject))
-        if not d.exec():
+        if not d.exec() or key[2:] != (self.client, self.model_id()):
             return False
         self.consent.add(key)
-        self.settings.setValue("desktop_consent", True)
+        self.settings.setValue(saved, True)
         return True
 
     def desktop_hud(self):
@@ -161,7 +164,11 @@ class Drive:
         if not audio and SELF_CHECK.fullmatch((text or "").strip()):
             self.show_doctor(spoken=True)
             return
-        if not self.authorize_display():
+        moved = self.settings.value("workspace", BROWSER_MODE) != BROWSER_MODE and bool(ALONGSIDE.search(text or ""))
+        if moved:
+            self.settings.setValue("workspace", BROWSER_MODE)
+        workspace = self.settings.value("workspace", BROWSER_MODE)
+        if not self.authorize_display() or self.settings.value("workspace", BROWSER_MODE) != workspace:
             if self.live:
                 self.pause_voice()
                 self.pill.status("Sharing cancelled")
@@ -171,11 +178,7 @@ class Drive:
             self.auto_mic = False
             self.pill.reset()
         self.input.clear()
-        moved = self.settings.value("workspace", BROWSER_MODE) != BROWSER_MODE and bool(ALONGSIDE.search(text or ""))
-        if moved:
-            # "Play 2048 while I work": its own browser and pointer, so you keep yours.
-            self.settings.setValue("workspace", BROWSER_MODE)
-        browser = self.settings.value("workspace", BROWSER_MODE) == BROWSER_MODE
+        browser = workspace == BROWSER_MODE
         self.lanes = Lanes(browser)
         action, name, request = route(text, self.lanes.active, browser)
         if action == "notice":
@@ -187,11 +190,15 @@ class Drive:
     def start_lane(self, name, text, audio=None, moved=False):
         first = self.work is None
         browser = self.lanes.browser  # a setting change can't give a running lane the real mouse
+        owner = getattr(self, "starting_owner", None)
         task = Task(
             text, self.client, self.model_id(), audio=audio, instant=not browser,
+            origin=owner[0] if owner else "user",
             full_trust=self.settings.value("trust", STANDARD_TRUST) == FULL_TRUST,
         )
-        if hasattr(self, "services_for_task"):
+        if task.origin == "bridge" and not browser:
+            raise RuntimeError("Agent tasks require the isolated browser.")
+        if hasattr(self, "services_for_task") and task.origin != "bridge":
             task.services = self.services_for_task(task, name)
             task.knowledge = self.knowledge_for
         if moved:
@@ -202,7 +209,7 @@ class Drive:
                 "If they want you to work while they work, set workspace browser (your own browser window and "
                 "pointer) and tell them it starts from their next request. Never say you can't work alongside them."
             )
-        if name == PRIMARY and hasattr(self, "checkin_context"):
+        if task.origin != "bridge" and name == PRIMARY and hasattr(self, "checkin_context"):
             said = self.checkin_context()
             if said:
                 task.where = "\n\n".join(filter(None, [said, task.where]))
@@ -218,7 +225,9 @@ class Drive:
             except RuntimeError as exc:
                 self.complete(task.stop, None, exc)
                 return
-        if self.client == CODEX:
+        if task.origin == "bridge":
+            pass  # one-shot provider, separate from the user’s chats
+        elif self.client == CODEX:
             chat = self.chats.get(name)
             if chat is None or chat.model != task.model or chat.closed.is_set():
                 if chat:
@@ -232,7 +241,7 @@ class Drive:
             self.drive_status.emit(task, status, transcript)
 
         def review(view, action, target, reason):
-            ticket = Review(view, action, target, reason, seconds=countdown(action, target))
+            ticket = Review(view, action, target, reason)
             self.drive_review.emit(task, ticket)
             while not ticket.decision.wait(0.06):
                 check(task.stop)
@@ -240,6 +249,7 @@ class Drive:
                 raise Stopped()
             task.stop.wait(0.2)
             check(task.stop)
+            return True
 
         def configure(key, value):
             reply, done = [], threading.Event()
@@ -250,7 +260,8 @@ class Drive:
                 raise RuntimeError(str(reply[0])) from reply[0]  # noqa: TRY004 - forward a setting failure
             return reply[0]
 
-        task.configure = configure
+        if task.origin != "bridge":
+            task.configure = configure
 
         def worker():
             task.stop.wait(0.22)
@@ -428,7 +439,6 @@ class Drive:
         self.next_review()
 
     def next_review(self):
-        # Start each countdown only when its own card is visible.
         if self.review_dialog:
             return
         while self.reviews:
@@ -447,7 +457,7 @@ class Drive:
                 task.stop.set()
                 self.reviews.pop(0)
                 return
-        title = "Going ahead in a moment" if ticket.seconds else "Okay to do this?"
+        title = "Okay to do this?"
         d = Sheet(self, f"{lane.name} · {title}" if self.lanes.browser else title)
         self.review_dialog = d
         d.setAttribute(Qt.WA_DeleteOnClose)
@@ -459,7 +469,7 @@ class Drive:
         shot = label("")
         shot.setPixmap(preview(ticket.view, ticket.action.point))
         d.body.addWidget(shot)
-        detail = ticket.action.label() + " • " + ticket.target[:120]
+        detail = ticket.action.label() + (" • " + ticket.target[:120] if ticket.target else "")
         if len(detail) > 130:
             from PySide6.QtWidgets import QTextEdit
 
@@ -471,29 +481,8 @@ class Drive:
         else:
             d.info(detail)
         d.info(ticket.action.describe())
-        if ticket.seconds:
-
-            left = [ticket.seconds]
-            go = button(f"Do it now ({left[0]})", d.accept, "", "primary")
-            d.body.addWidget(go)
-            d.body.addWidget(button("Cancel", d.reject))
-            timer = QTimer(d)
-
-            def tick():
-                left[0] -= 1
-                if left[0] <= 0:
-                    timer.stop()
-                    d.accept()
-                else:
-                    go.setText(f"Do it now ({left[0]})")
-                    lane.status = f"Going ahead in {left[0]}…"
-                    self.lane_status()
-
-            timer.timeout.connect(tick)
-            timer.start(1000)
-        else:
-            d.body.addWidget(button("Go ahead", d.accept, "", "primary"))
-            d.body.addWidget(button("Stop", d.reject))
+        d.body.addWidget(button("Go ahead", d.accept, "", "primary"))
+        d.body.addWidget(button("Stop", d.reject))
 
         def finish(result):
             self.review_dialog = None
@@ -516,8 +505,6 @@ class Drive:
         d.finished.connect(finish)
         d.show()
         d.raise_()
-        if ticket.seconds:
-            lane.status = f"Going ahead in {ticket.seconds}…"
         self.lane_status()
 
     def finish_drive(self, lane, result, error):
@@ -530,7 +517,7 @@ class Drive:
         stopped = task.stop.is_set() or isinstance(error, Stopped) or (result and result.verb == "stop")
         if hasattr(self, "lane_finished"):
             self.lane_finished(task, result, error, stopped)
-        if not stopped and not error:
+        if not stopped and not error and task.origin != "bridge":
             self.previous[name] = f"User: {task.text[:1200]}\nAssistant: {result.message[:1200]}"
             said = task.transcript or task.text
             if said != "Voice message":  # audio the model never transcribed says nothing
@@ -540,7 +527,7 @@ class Drive:
                 self.pill.add(name, result.message)
                 self.start_lane(name, " ".join(task.added))
                 return
-        if error and not stopped:
+        if error and not stopped and task.origin != "bridge":
             said = task.transcript or task.text
             if said != "Voice message":
                 memory.note(said, f"Failed: {error}", name)  # check-ins can offer another try
@@ -593,7 +580,7 @@ class Drive:
             )
             self.pill.status("Paused")
         else:
-            self.pill.previous = self.previous[name]
+            self.pill.previous = self.previous.get(name, "")
             self.voice_lane = name if self.lanes.browser else None  # each agent has its own voice
             self.pill_result(result.message)
             if self.listening:

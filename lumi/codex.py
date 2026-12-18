@@ -10,7 +10,15 @@ import threading
 import time
 
 from . import __version__
-from .providers import CODEX, HIDDEN, Stopped, check, encode_jpeg, executable
+from .providers import (
+    CODEX,
+    HIDDEN,
+    Stopped,
+    check,
+    codex_restrictions,
+    encode_jpeg,
+    executable,
+)
 
 # Screenshots pile up in the thread and slow every turn; start a fresh thread
 # (same process, same instructions) after this many turns, carrying a memo.
@@ -41,25 +49,7 @@ class Server:
 
     def launch(self):
         self.folder = tempfile.TemporaryDirectory(prefix="lumi-chat-", ignore_cleanup_errors=True)
-        args = [
-            executable(CODEX),
-            "app-server",
-            "--stdio",
-            "-c",
-            'web_search="disabled"',
-            "-c",
-            "mcp_servers={}",
-        ]
-        for feature in (
-            "shell_tool",
-            "unified_exec",
-            "image_generation",
-            "hooks",
-            "plugins",
-            "apps",
-            "multi_agent",
-        ):
-            args += ["--disable", feature]
+        args = [executable(CODEX), "app-server", "--stdio", *codex_restrictions()]
         self.proc = sp.Popen(
             args,
             cwd=self.folder.name,

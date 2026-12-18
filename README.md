@@ -48,13 +48,14 @@ Press **Shift + Caps Lock**, say what you want (*"build me a snake game"*, *"gra
 - **Speaks back.** Fast on-device voice replies (Supertonic) that cut off automatically the moment you interrupt or give a new command.
 - **Works alongside you in parallel browser threads (Blue & Orange).** In **Its own browser** mode (the default), Lumi drives isolated Brave, Chrome, or Edge windows with its own cursor. If you select **Settings → Work in → Whole screen**, Lumi controls your real mouse and keyboard.
 - **Fast browser `extract` & batch `download` (no blind pixel-clicking).** Instead of burning dozens of screenshots clicking images or scrolling feeds one by one, Lumi can read page text, links, and image URLs straight from its browser tab and batch-download up to 25 public files into `Downloads\Lumi\` in seconds.
-- **Hands coding jobs to real coding agents.** Say *"build me a..."* and Lumi delegates to Codex or Claude Code in `%USERPROFILE%\Lumi Projects\<project>`, watches progress on its live coding-agent board, and opens the finished preview when it's ready.
+- **Hands coding jobs to real coding agents.** Say *"build me a..."* and Lumi delegates to Codex or Claude Code in `%USERPROFILE%\Lumi Projects\<project>`, watches progress on its live coding-agent board, and previews completed web builds in its isolated browser. Whole screen mode only announces completion.
+- **Optional repository alerts.** Monitoring is off by default. To check recent projects for GitHub CI and review updates, set the Windows user environment variable `LUMI_TRUSTED_REPOS` to a semicolon-separated list of absolute paths to trusted Git checkouts and restart Lumi. Clear it to stop monitoring. Lumi skips linked worktrees and repositories with includes, filters, custom diff drivers or credential commands.
 - **Live coding-agent board & MCP server.** Connect Claude Code and Codex hooks so Lumi announces when a session finishes or needs your input, and expose Lumi as an MCP server (`start.py --mcp`) so your coding agents can hand browser work back to Lumi.
 - **Bring Your Own Soul (`SOUL.md` + `USER.md`).** Keep the open-source engine clean while giving *your* Lumi her own voice, personality, anti-patterns, and goals in a private, gitignored `personal/` folder (or `%APPDATA%\Lumi\`). Start from [`docs/SOUL.example.md`](docs/SOUL.example.md).
 - **Token-efficient by design.** Compact 1088px screenshots, aggressive thread refresh (`REFRESH_TURNS = 8`) so old screenshots don't snowball your quota, zero-screenshot fast path for casual chat, instant local commands (*"scroll down"*, *"next tab"*, *"open Spotify"*) with zero model call, and smart effort scaling when recovering from tough steps.
 - **Trust modes (`Standard` vs `Full`).** Safe open-source defaults out of the box (`Standard`), plus a user-controlled **Full Trust** switch in Settings for power users who want zero soft-countdown friction on their own machine.
 - **Rust-accelerated hooks & screen capture.** Optional native Rust DLLs (`native/hooks` and `native/fast`) keep global keyboard/mouse hooks lag-free and screenshots snappy, with clean Python fallbacks.
-- **Plan-limit meter, task queue, routines & Test & repair.** Tracks your ChatGPT/Claude usage logs, queues tasks for later, runs optional Markdown routines, and includes a built-in self-diagnostic tool (*"check yourself"*).
+- **Plan-limit meter, task queue & Test & repair.** Tracks your ChatGPT/Claude usage logs, queues tasks for later, and includes a built-in self-diagnostic tool (*"check yourself"*).
 
 ---
 
@@ -113,6 +114,10 @@ Key modules in `lumi/`:
 ---
 
 ## Safety & Privacy
+
+Lumi asks for screen access separately for each workspace and AI provider. Switching to Whole screen requires your input. A coding agent must get your approval to start a browser task and cannot change Lumi settings or write notes.
+
+Use **Go ahead** on the review card to approve the displayed action. It waits until you decide. Builds, batch downloads, saved settings, reminders, queued tasks and proposed notes require review. Saying *"remember call me Sam"* can save that exact global note directly. Notes record whether you supplied the exact text or approved a model suggestion.
 
 - **Standard trust by default:** Refuses terminals, PowerShell, Registry, Task Manager, and credential prompts; pauses on risky actions; never types into password fields. Users can opt into **Full Trust** mode in Settings on their own machine (payments and permanent delete shortcuts still pause).
 - **SSRF-safe downloads:** Batch downloads accept public `http://` and `https://` URLs only (blocking loopback and private network IPs) and save only inside `~/Downloads/Lumi/`.

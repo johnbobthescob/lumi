@@ -19,6 +19,7 @@ from . import elements, launcher
 from .apps import process_path
 from .fast import downscale, is_blank, visibly_different
 from .freefall.gate import diff_score, thumbnail
+from .navigation import checked_url
 from .pilot import PROTECTED, Changed
 from .providers import check
 
@@ -30,8 +31,10 @@ SEARCH_HOSTS = {"searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe"
 BLOCKED_PROCESSES = {
     "cmd.exe", "powershell.exe", "pwsh.exe", "regedit.exe", "windowsterminal.exe", "openconsole.exe",
     "taskmgr.exe", "mmc.exe", "conhost.exe", "credentialuibroker.exe", "consent.exe", "wscript.exe",
-    "cscript.exe", "mshta.exe", "wsl.exe", "bash.exe",
-}
+    "cscript.exe", "mshta.exe", "wsl.exe", "bash.exe", "wt.exe", "git-bash.exe", "mintty.exe",
+    "wezterm-gui.exe", "alacritty.exe", "python.exe", "pythonw.exe", "python3.exe", "node.exe",
+    "rundll32.exe", "msiexec.exe", "1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe",
+} | SEARCH_HOSTS
 EXTENDED = {33, 34, 35, 36, 37, 38, 39, 40, 45, 46, 91, 93}
 VK = {
     "ctrl": 17, "alt": 18, "shift": 16, "win": 91, "enter": 13, "tab": 9, "escape": 27, "space": 32,
@@ -85,6 +88,7 @@ def safe_window(hwnd):
         or win.gui.GetClassName(hwnd)
         in {"ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "Credential Dialog Xaml Host"}
         or path.name.lower() in BLOCKED_PROCESSES
+        or PROTECTED.search(path.stem)
         or title.casefold() == "run"
         or PROTECTED.search(title)
     ):
@@ -218,6 +222,8 @@ def move_onto(hwnd, rect):
 
 
 class Desktop:
+    allowed_hosts = frozenset()
+
     def __init__(self, ink=None, color="#7CF0B4", rect=None):
         self.ink = ink
         self.color = color
@@ -371,7 +377,9 @@ class Desktop:
             raise Changed(f"Control #{act.element.id} moved or closed.")
         if act.verb == "open":
             entry = launcher.find(act.text)
-            return ("Start menu: " + entry[0]) if entry else ("Start search: " + act.text)
+            if not entry:
+                raise RuntimeError("No exact match in installed apps.")
+            return "Start menu: " + entry[0]
         if act.point:
             labels = []
             for point in (act.point, act.end):
@@ -454,7 +462,10 @@ class Desktop:
         if act.verb == "find":
             return self.find(view, act.text)
         if act.verb == "go":
-            hwnd, _ = self.foreground()
+            url = checked_url(act.text, self.allowed_hosts)
+            hwnd, app = self.foreground()
+            if app not in BROWSERS:
+                raise Changed("The browser is no longer in front.")
 
             def _in_address_bar():
                 try:
@@ -475,7 +486,7 @@ class Desktop:
                 stop.wait(0.14)
                 if not _in_address_bar():
                     raise RuntimeError("Couldn't focus the browser's address bar. Try clicking it first.")
-            type_line(act.text, stop, hwnd)
+            type_line(url, stop, hwnd)
             stop.wait(0.06)
             press("enter")
             return ""
@@ -483,8 +494,7 @@ class Desktop:
             type_line(act.text, stop, win.gui.GetForegroundWindow())
             return ""
         if act.verb == "key":
-            if "win" not in act.text.split("+"):
-                self.foreground()
+            self.foreground()
             press(act.text)
             if act.text in ("ctrl+t", "ctrl+l", "ctrl+n", "ctrl+shift+n", "ctrl+k", "ctrl+f", "alt+d", "f6"):
                 stop.wait(0.15)
@@ -561,12 +571,12 @@ class Desktop:
 
     def launch(self, name, stop):
         entry = launcher.find(name)
-        if entry:
-            try:
-                return self.launch_indexed(*entry, stop)
-            except OSError:
-                pass  # fall back to Windows Search below
-        return self.launch_search(name, stop)
+        if not entry:
+            raise RuntimeError("No exact match in installed apps.")
+        try:
+            return self.launch_indexed(*entry, stop)
+        except OSError as exc:
+            raise RuntimeError("Windows couldn't open that app.") from exc
 
     def launch_indexed(self, label, app_id, stop):
         """Focus the app if it is already open, else start it from the Start menu index."""
@@ -600,44 +610,6 @@ class Desktop:
             if app in SEARCH_HOSTS or not title:
                 continue
             if h not in before or (exe and app == exe) or title.casefold().startswith(want):
-                return self.arrived(h, f"now showing {app} • {title}")
-        return "unconfirmed: the app may still be opening"
-
-    def launch_search(self, name, stop):
-        before = win.gui.GetForegroundWindow()
-        chord(91, 83)  # Win + S
-        host = None
-        for _ in range(40):
-            stop.wait(0.05)
-            check(stop)
-            h = win.gui.GetForegroundWindow()
-            try:
-                if h and safe_window(h)[0] in SEARCH_HOSTS:
-                    host = h
-                    break
-            except (RuntimeError, Changed):
-                continue
-        if not host:
-            raise Changed("Windows search didn't open. Try the taskbar instead.")
-        stop.wait(0.12)
-        type_line(name, stop, host)
-        stop.wait(0.65)  # let results populate
-        check(stop)
-        if win.gui.GetForegroundWindow() != host:
-            raise Changed("Search closed before I could pick a result.")
-        press("enter")
-        began = time.monotonic()
-        while time.monotonic() - began < 5:
-            stop.wait(0.05)
-            check(stop)
-            h = win.gui.GetForegroundWindow()
-            try:
-                app, title = safe_window(h)
-            except (RuntimeError, Changed, win.gui.error):
-                continue
-            # Single-instance apps (a running browser, Notepad tabs) may
-            # reuse the window that was already in front.
-            if app not in SEARCH_HOSTS and title and (h != before or time.monotonic() - began > 1.2):
                 return self.arrived(h, f"now showing {app} • {title}")
         return "unconfirmed: the app may still be opening"
 
