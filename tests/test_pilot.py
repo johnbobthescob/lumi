@@ -952,3 +952,213 @@ def test_m1c_m1d_desktop_inspection_failure_and_glide_swap_fail_closed(monkeypat
     with pytest.raises(Changed, match="target changed"):
         desk.execute(view, click, target, stop)
     assert sent == []
+
+
+def test_desktop_keys_mid_sequence_recheck_and_ordinary_use(monkeypatch):
+    import threading
+
+    from lumi import workspace
+
+    class FakeControl:
+        def __init__(self, name, role="EditControl", rid=(1, 1), password=False):
+            self.Name = name
+            self.ControlTypeName = role
+            self.AutomationId = ""
+            self.IsPassword = password
+            self._rid = rid
+
+        def GetRuntimeId(self):
+            return self._rid
+
+    desk = object.__new__(workspace.Desktop)
+    desk.rect = (0, 0, 1920, 1080)
+    desk.main = True
+    desk.lent = None
+    desk._pending = None
+    desk.target_process = ""
+    desk.release = Mock()
+    desk.borrow = Mock()
+    desk.front = Mock()
+    desk.touched = Mock(return_value=False)
+
+    app_name = ["app.exe"]
+    focus_ctrl = [FakeControl("Email", rid=(1, 1))]
+    focus_reads = []
+
+    def get_focused():
+        focus_reads.append(1)
+        return focus_ctrl[0]
+
+    monkeypatch.setattr(workspace, "safe_window", lambda hwnd: (app_name[0], "Window"))
+    monkeypatch.setattr(workspace.win.gui, "GetForegroundWindow", lambda: 100)
+    monkeypatch.setattr(workspace.win.gui, "GetWindowText", lambda hwnd: "Window")
+    monkeypatch.setattr(workspace.win.auto, "GetFocusedControl", get_focused)
+
+    view = View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 100, "app.exe • Window", {}, {})
+    stop = threading.Event()
+
+    # Two-step login repros: enter / alt+p / shift+f6 moves focus onto a password field.
+    for seq, trigger in (
+        (["enter", "h", "u", "n", "t"], "enter"),
+        (["alt+p", "ctrl+v"], "alt+p"),
+        (["shift+f6", "a"], "shift+f6"),
+    ):
+        focus_ctrl[0] = FakeControl("Email", rid=(1, 1))
+        act = parse_line({"do": "keys", "seq": seq}, SIZE)
+        target = desk.identify(view, act, stop)
+        sent = []
+
+        def shift_to_pw(combo, trig=trigger):
+            sent.append(combo)
+            if combo == trig:
+                focus_ctrl[0] = FakeControl("Password", rid=(1, 2), password=True)
+
+        monkeypatch.setattr(workspace, "press", shift_to_pw)
+        with pytest.raises(RuntimeError, match="password"):
+            desk.execute(view, act, target, stop)
+        assert sent == [trigger]
+
+    # Explorer Search box -> shift+f6 moves focus to Address bar -> typing cmd refused.
+    app_name[0] = "explorer.exe"
+    focus_ctrl[0] = FakeControl("Search Downloads", rid=(2, 1))
+    exp_seq = parse_line({"do": "keys", "seq": ["shift+f6", "c", "m", "d"]}, SIZE)
+    target = desk.identify(view, exp_seq, stop)
+    sent = []
+
+    def shift_to_addr(combo):
+        sent.append(combo)
+        if combo == "shift+f6":
+            focus_ctrl[0] = FakeControl("Address", rid=(2, 2))
+
+    monkeypatch.setattr(workspace, "press", shift_to_addr)
+    with pytest.raises(RuntimeError, match="address bar"):
+        desk.execute(view, exp_seq, target, stop)
+    assert sent == ["shift+f6"]
+
+    # Plain-text keys ["h","e","l","l","o"] in Search box stays cheap (no per-char recheck) and prompt-free.
+    app_name[0] = "app.exe"
+    focus_ctrl[0] = FakeControl("Search", rid=(3, 1))
+    hello = parse_line({"do": "keys", "seq": ["h", "e", "l", "l", "o"]}, SIZE)
+    target = desk.identify(view, hello, stop)
+    assert not review_reason(hello, target, process=desk.target_process)
+    sent = []
+    monkeypatch.setattr(workspace, "press", sent.append)
+    focus_reads.clear()
+    desk.execute(view, hello, target, stop)
+    assert sent == ["h", "e", "l", "l", "o"] and len(focus_reads) == 1
+
+    # Enter in Search box and tab between ordinary fields stay prompt-free and succeed.
+    enter = parse_line({"do": "key", "keys": "enter"}, SIZE)
+    t = desk.identify(view, enter, stop)
+    assert not review_reason(enter, t, process=desk.target_process)
+    desk.execute(view, enter, t, stop)
+    tabs = parse_line({"do": "keys", "seq": ["tab", "tab"]}, SIZE)
+    t = desk.identify(view, tabs, stop)
+    assert not review_reason(tabs, t, process=desk.target_process)
+    desk.execute(view, tabs, t, stop)
+
+
+def test_desktop_right_and_drag_refuse_password_and_explorer_address(monkeypatch):
+    import threading
+
+    from lumi import workspace
+
+    class FakeControl:
+        def __init__(self, name, role="EditControl", rid=(1, 1), password=False, auto_id=""):
+            self.Name = name
+            self.ControlTypeName = role
+            self.AutomationId = auto_id
+            self.IsPassword = password
+            self._rid = rid
+
+        def GetRuntimeId(self):
+            return self._rid
+
+    desk = object.__new__(workspace.Desktop)
+    desk.rect = (0, 0, 1920, 1080)
+    desk.main = True
+    desk.lent = None
+    desk._pending = None
+    desk.target_process = ""
+    desk.release = Mock()
+    desk.borrow = Mock()
+    desk.front = Mock()
+    desk.touched = Mock(return_value=False)
+
+    app_name = ["app.exe"]
+    ctrls = {}
+    monkeypatch.setattr(workspace, "safe_window", lambda hwnd: (app_name[0], "Window"))
+    monkeypatch.setattr(workspace.win.user, "GetAncestor", lambda hwnd, flags: 100)
+    monkeypatch.setattr(workspace.win.gui, "WindowFromPoint", lambda xy: 100)
+    monkeypatch.setattr(workspace.win.auto, "ControlFromPoint", lambda x, y: ctrls.get((x, y), ctrls["default"]))
+    sent = []
+    monkeypatch.setattr(workspace, "glide", lambda xy, stop, steps=9: sent.append(("glide", xy)))
+    monkeypatch.setattr(workspace.win, "send", lambda evs: sent.append(("send", evs)))
+
+    view = View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 100, "app.exe • Window", {}, {})
+    stop = threading.Event()
+    p1 = view.position((50, 50))
+    p2 = view.position((200, 50))
+
+    # Right-click and drag targeting a password control are refused.
+    ctrls["default"] = FakeControl("Text", role="EditControl", rid=(1, 1))
+    ctrls[p2] = FakeControl("Password", role="EditControl", rid=(1, 2), password=True)
+    for body in (
+        {"do": "right", "x": 200, "y": 50},
+        {"do": "drag", "x": 50, "y": 50, "x2": 200, "y2": 50},
+        {"do": "drag", "x": 200, "y": 50, "x2": 50, "y2": 50},
+    ):
+        act = parse_line(body, SIZE)
+        with pytest.raises(RuntimeError, match="password"):
+            desk.identify(view, act, stop)
+        with pytest.raises(RuntimeError, match="password"):
+            desk.execute(view, act, "", stop)
+    assert sent == []
+
+    # Explorer address/edit controls refuse right-click and drag.
+    app_name[0] = "explorer.exe"
+    for addr in (
+        FakeControl("Address", role="EditControl", rid=(2, 1)),
+        FakeControl("Address: Downloads", role="ToolBarControl", rid=(2, 2)),
+        FakeControl("Location", role="EditControl", rid=(2, 3)),
+    ):
+        ctrls[p2] = addr
+        ctrls["default"] = FakeControl("notes.txt", role="ListItemControl", rid=(2, 9))
+        for body in (
+            {"do": "right", "x": 200, "y": 50},
+            {"do": "drag", "x": 50, "y": 50, "x2": 200, "y2": 50},
+        ):
+            act = parse_line(body, SIZE)
+            with pytest.raises(RuntimeError, match="address bar"):
+                desk.identify(view, act, stop)
+            with pytest.raises(RuntimeError, match="address bar"):
+                desk.execute(view, act, "", stop)
+    assert sent == []
+
+    # Explorer Search box and ordinary list items still allow right-click.
+    for ok in (
+        FakeControl("Search Downloads", role="EditControl", rid=(2, 4)),
+        FakeControl("notes.txt", role="ListItemControl", rid=(2, 5)),
+    ):
+        ctrls[p1] = ok
+        rc = parse_line({"do": "right", "x": 50, "y": 50}, SIZE)
+        target = desk.identify(view, rc, stop)
+        assert not review_reason(rc, target, process=desk.target_process)
+        desk.execute(view, rc, target, stop)
+    assert any(kind == "send" for kind, _ in sent)
+
+
+def test_ide_process_variants_require_confirmation():
+    from lumi.pilot import IDE_PROCESSES
+
+    variants = (
+        "code - insiders.exe", "vscodium.exe", "codium.exe", "webstorm64.exe", "rider64.exe",
+        "goland64.exe", "clion64.exe", "phpstorm64.exe", "rubymine64.exe", "datagrip64.exe",
+        "studio64.exe", "zed.exe", "pycharm.exe", "idea.exe", "sublime_text.exe", "notepad++.exe",
+    )
+    for proc in variants:
+        assert proc in IDE_PROCESSES
+        assert review_reason(Action("type", text="x"), "Editor", full_trust=True, process=proc)
+        assert review_reason(Action("click", point=(10, 10)), "Editor", full_trust=True, process=proc)
+        assert not review_reason(Action("scroll", point=(10, 10), number=-3), "", process=proc)
+        assert not review_reason(Action("move", point=(10, 10)), "", process=proc)

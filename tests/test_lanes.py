@@ -160,6 +160,9 @@ class FakeBrowser:
     def active_element(self):
         return {}
 
+    def page_url(self):
+        return "about:blank"
+
 
 def test_target_ownership_across_tab_changes_closure_and_followups():
     windows = BrowserWindows()

@@ -36,7 +36,16 @@ from .devlane import DevLane
 from .fast import downscale
 from .lanes import PRIMARY
 from .navigation import checked_url
-from .pilot import PASSWORD_NAV_KEYS, Changed, nav_only, submitting, submitting_combo
+from .pilot import (
+    HARD_RISK,
+    PASSWORD_NAV_KEYS,
+    PROTECTED,
+    Changed,
+    nav_only,
+    plain_char,
+    submitting,
+    submitting_combo,
+)
 from .private import check_path
 from .providers import check
 from .workspace import View, Window, visibly_different
@@ -56,7 +65,6 @@ NOTE = (
 _PASSWORD_AC = re.compile(r"\b(?:current-|new-)?password\b", re.IGNORECASE)
 _BROWSER_COMMANDS = frozenset({"ctrl+t", "ctrl+w", "alt+left", "alt+right", "f5", "ctrl+r", "ctrl+l"})
 _URL_EXEMPT_KEYS = frozenset({"ctrl+t", "ctrl+w", "alt+left"})
-_FOCUS_SHIFT_KEYS = frozenset({"tab", "shift+tab", "escape", "alt+d", "ctrl+l", "f4", "f6"})
 _INTERACTIVE_SELECTOR = (
     "button,a,input,select,textarea,label,summary,"
     "[role=button],[role=link],[role=menuitem],[role=option],"
@@ -84,7 +92,8 @@ _TARGET_ANCESTOR_JS = (
     " const ctrlType = ctrl && (ctrl.tagName || '').toLowerCase() === 'input' ? (ctrl.type || attr(ctrl, 'type') || '').toLowerCase() : '';"
     " const ctrlAc = ctrl ? attr(ctrl, 'autocomplete').toLowerCase() : '';"
     " const pw = type === 'password' || /\\b(?:current-|new-)?password\\b/.test(ac) || ctrlType === 'password' || /\\b(?:current-|new-)?password\\b/.test(ctrlAc);"
-    " const opaque = /^i?frame$/i.test(tag);"
+    " const isOpaque = e => { const t = (e && e.tagName || '').toLowerCase(); return /^i?frame$/i.test(t) || (t.includes('-') && !e.shadowRoot); };"
+    " const opaque = isOpaque(hit) || isOpaque(n);"
     " return {tag, role, type, autocomplete: ac, label, password: pw, dialog: dlg, opaque};"
     "}"
 )
@@ -151,7 +160,7 @@ def _target_info(tag, attrs, text, backend_id=None, frame_id="", *, dialog=False
         "frame_id": frame_id,
         "password": _is_password_attrs(tag, attrs),
         "dialog": bool(dialog),
-        "opaque": bool(opaque) if opaque is not None else tag in ("iframe", "frame"),
+        "opaque": bool(opaque) if opaque is not None else (tag in ("iframe", "frame") or "-" in tag),
     }
 
 
@@ -450,7 +459,18 @@ class Browser:
                 walk(child)
 
         walk(node)
-        info = _target_info(node.get("localName"), attrs, " ".join(texts)[:120], backend_id, frame_id)
+        shadow_roots = node.get("shadowRoots") or ()
+        has_closed_shadow = any(sr.get("shadowRootType") == "closed" for sr in shadow_roots)
+        has_open_shadow = any(sr.get("shadowRootType") == "open" for sr in shadow_roots)
+        local_tag = (node.get("localName") or "").casefold()
+        node_opaque = (
+            local_tag in ("iframe", "frame")
+            or has_closed_shadow
+            or ("-" in local_tag and not has_open_shadow)
+        )
+        info = _target_info(
+            local_tag, attrs, " ".join(texts)[:120], backend_id, frame_id, opaque=node_opaque,
+        )
         try:
             target_frame = frame_id or (self.call("Page.getFrameTree") or {}).get("frameTree", {}).get("frame", {}).get("id")
             if not target_frame:
@@ -469,8 +489,7 @@ class Browser:
             if not isinstance(val, dict):
                 raise RuntimeError("Cannot verify the target element.")
         except (RuntimeError, KeyError, TypeError) as exc:
-            if info["tag"] in ("iframe", "frame"):
-                info["opaque"] = True
+            if info["opaque"]:
                 return info
             raise RuntimeError("Cannot verify the target element.") from exc
         label = _join_labels("dialog" if val.get("dialog") else "", val.get("label") or info["label"])
@@ -485,7 +504,7 @@ class Browser:
             "frame_id": frame_id,
             "password": bool(val.get("password")) or info["password"],
             "dialog": bool(val.get("dialog")),
-            "opaque": bool(val.get("opaque")) or info["tag"] in ("iframe", "frame"),
+            "opaque": bool(val.get("opaque")) or node_opaque,
         }
 
     def node_at(self, x, y):
@@ -774,49 +793,72 @@ class BrowserDesk:
         image = self.browser.screenshot()
         return downscale(image, self.limit)
 
-    def _is_allowed_url(self, url):
-        if not url or url == "about:blank":
+    def _is_allowed_url(self, url, *, child=False):
+        if not url:
+            return False
+        if url == "about:blank" or (child and url == "about:srcdoc"):
             return True
-        with self.windows.lock:
-            preview = self.windows.previews.get(getattr(self, "target", None))
-        if preview and url == preview[0]:
-            return True
+        if not child:
+            with self.windows.lock:
+                preview = self.windows.previews.get(getattr(self, "target", None))
+            if preview and url == preview[0]:
+                return True
         try:
             checked_url(url, self.allowed_hosts, bare=False)
             return True
         except RuntimeError:
             return False
 
+    def _frame_urls(self):
+        top, children = "", []
+        if hasattr(self.browser, "call"):
+            tree = (self.browser.call("Page.getFrameTree") or {}).get("frameTree") or {}
+            top = (tree.get("frame") or {}).get("url") or ""
+
+            def walk(nodes):
+                for node in nodes or ():
+                    if isinstance(node, dict):
+                        url = (node.get("frame") or {}).get("url") or ""
+                        if url:
+                            children.append(url)
+                        walk(node.get("childFrames"))
+
+            walk(tree.get("childFrames"))
+        elif hasattr(self.browser, "page_url"):
+            top = self.browser.page_url() or ""
+        if not top:
+            tabs = getattr(self.browser, "tabs", None)
+            target = getattr(self, "target", None)
+            if tabs and target:
+                here = next((t for t in tabs() if t.get("id") == target), None)
+                if here:
+                    top = here.get("url") or ""
+        return top, children
+
     def _check_current_url(self, here=None):
-        urls = []
-        if here is not None:
+        top_url, child_urls = self._frame_urls()
+        top_urls = [u for u in (top_url, here.get("url") if here else "") if u]
+        if not top_urls:
+            raise RuntimeError("Cannot verify the current page address.")
+        bad = any(not self._is_allowed_url(u) for u in top_urls) or any(
+            not self._is_allowed_url(u, child=True) for u in child_urls
+        )
+        if bad:
             try:
-                page_url = self._page_url()
-            except RuntimeError:
-                page_url = ""
-        else:
-            page_url = self._page_url()
-        if page_url:
-            urls.append(page_url)
-        if here and here.get("url"):
-            urls.append(here["url"])
-        for url in urls:
-            if not self._is_allowed_url(url):
-                try:
-                    self.browser.call("Page.navigate", url="about:blank")
-                except Exception:  # noqa: BLE001 - best-effort leave blocked page
-                    pass
-                self.password_tabs.discard(getattr(self, "target", None))
-                raise RuntimeError(
-                    "Blocked redirect to a private or non-web address. "
-                    "Name the host in your request if you want Lumi to open it."
-                )
+                self.browser.call("Page.navigate", url="about:blank")
+            except Exception:  # noqa: BLE001 - best-effort leave blocked page
+                pass
+            self.password_tabs.discard(getattr(self, "target", None))
+            raise RuntimeError(
+                "Blocked redirect to a private or non-web address. "
+                "Name the host in your request if you want Lumi to open it."
+            )
 
     def observe(self, stop):
         check(stop)
         tabs = self.tabs()
         here = next((t for t in tabs if t["id"] == self.target), None)
-        if not here:
+        if not here or getattr(self.browser, "ws", True) is None:
             self.resume()
             tabs = self.tabs()
             here = next((t for t in tabs if t["id"] == self.target), None)
@@ -935,8 +977,14 @@ class BrowserDesk:
             info["label"], info["form"], info["dialog"], info["password"], info["opaque"],
         )
 
+    def _check_point_policy(self, act, pts):
+        if act.verb in ("right", "drag") and any(p[6] for p in pts):
+            self.password_tabs.add(getattr(self, "target", None))
+            raise RuntimeError("That's a password field. The user must type it themselves.")
+
     def _verify_point(self, view, act, expected, pending):
         cur = self._point_sig(view, act)
+        self._check_point_policy(act, cur[2])
         if pending is not None:
             if cur != pending:
                 raise Changed("The target changed before clicking. Look again.")
@@ -1001,6 +1049,7 @@ class BrowserDesk:
                 return ""
             sig = self._point_sig(view, act)
             pts = sig[2]
+            self._check_point_policy(act, pts)
             if pts and pts[0][6]:
                 self.password_tabs.add(self.target)
             else:
@@ -1037,21 +1086,27 @@ class BrowserDesk:
             focus_sig = None
             if not (act.verb == "key" and act.text in _BROWSER_COMMANDS):
                 focus_sig = self._verify_focus(act, expected, pending)
+            recheck = False
             for i, combo in enumerate(combos):
                 check(stop)
-                if i > 0 and focus_sig is not None and (
-                    submitting_combo(combo)
-                    or (combo not in PASSWORD_NAV_KEYS and any(c in _FOCUS_SHIFT_KEYS for c in combos[:i]))
-                ):
+                if i > 0 and focus_sig is not None and (recheck or submitting_combo(combo)):
+                    self._check_current_url()
                     cur_info = self._active_element()
                     if cur_info["password"] and combo not in PASSWORD_NAV_KEYS:
                         self.password_tabs.add(getattr(self, "target", None))
                         raise RuntimeError("That's a password field. The user must type it themselves.")
                     if cur_info["opaque"] and combo not in PASSWORD_NAV_KEYS:
                         raise Changed("Focus moved into an embedded frame. Look again.")
-                    if submitting_combo(combo) and self._focus_sig(cur_info) != focus_sig:
+                    cur_sig = self._focus_sig(cur_info)
+                    if submitting_combo(combo) and cur_sig != focus_sig:
                         raise Changed("Focus moved before submitting. Look again.")
+                    if cur_sig != focus_sig and combo not in PASSWORD_NAV_KEYS:
+                        cur_label = self._focus_label(cur_info)
+                        if cur_sig[:2] != focus_sig[:2] or PROTECTED.search(cur_label) or HARD_RISK.search(cur_label):
+                            raise Changed("The page or focused field changed during keyboard input. Look again.")
                 self.press(combo)
+                if not plain_char(combo):
+                    recheck = True
                 if act.verb == "keys" and act.number and i < len(combos) - 1:
                     stop.wait(act.number / 1000)
             return ""

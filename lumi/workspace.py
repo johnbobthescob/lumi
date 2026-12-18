@@ -21,17 +21,18 @@ from .fast import downscale, is_blank, visibly_different
 from .freefall.gate import diff_score, thumbnail
 from .navigation import checked_url
 from .pilot import (
+    HARD_RISK,
     IDE_PROCESSES,
     PASSWORD_NAV_KEYS,
     PROTECTED,
     Changed,
     nav_only,
+    plain_char,
     submitting_combo,
 )
 from .providers import check
 
 _EXPLORER_ADDRESS_KEYS = frozenset({"alt+d", "ctrl+l", "f4"})
-_FOCUS_SHIFT_KEYS = frozenset({"tab", "shift+tab", "escape", "alt+d", "ctrl+l", "f4", "f6"})
 
 BROWSERS = {
     "brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "vivaldi.exe",
@@ -431,8 +432,34 @@ class Desktop:
             raise RuntimeError("Cannot verify the focused control.")
         return _control_info(item, hwnd, app, title)
 
+    def _is_explorer_address(self, info):
+        if info[1] != "explorer.exe":
+            return False
+        name = info[3].casefold()
+        if "search" in name:
+            return False
+        role = info[4].casefold()
+        auto_id = info[5].casefold()
+        return (
+            "address" in name
+            or "address" in auto_id
+            or "edit" in role
+            or "combobox" in role
+            or role in ("50004", "50003")
+        )
+
+    def _check_point_policy(self, act, infos):
+        if act.verb not in ("right", "drag"):
+            return
+        for info in infos:
+            if info[7]:
+                raise RuntimeError("That's a password field. The user must type it themselves.")
+            if self._is_explorer_address(info):
+                raise RuntimeError("Explorer's address bar is disabled. Use open or click instead.")
+
     def _verify_point(self, view, act, expected, pending):
         cur = tuple(self._point_info(view.position(p)) for p in (act.point, act.end) if p)
+        self._check_point_policy(act, cur)
         if pending is not None:
             if cur != pending:
                 raise Changed("The target changed before clicking. Look again.")
@@ -492,6 +519,7 @@ class Desktop:
                         safe_window(win.user.GetAncestor(win.gui.WindowFromPoint(xy), 2))
                 return ""
             infos = tuple(self._point_info(view.position(p)) for p in (act.point, act.end) if p)
+            self._check_point_policy(act, infos)
             self._pending = (act, infos)
             self.target_process = next((i[1] for i in infos if i[1] in IDE_PROCESSES), infos[0][1] if infos else "")
             return " → ".join(info[3][:120] for info in infos)
@@ -603,24 +631,31 @@ class Desktop:
             info = self._verify_focus(act, expected, pending)
             hwnd = info[0]
             combos = act.text.split()
+            recheck = False
             for i, combo in enumerate(combos):
                 check(stop)
                 if self.touched():
                     raise Changed(f"You used the mouse or keyboard after {i} of {len(combos)} keys, so I paused.")
                 if win.gui.GetForegroundWindow() != hwnd:
                     raise RuntimeError(f"Focus moved after {i} of {len(combos)} keys, so I stopped.")
-                if i > 0 and (
-                    submitting_combo(combo)
-                    or (combo not in PASSWORD_NAV_KEYS and any(c in _FOCUS_SHIFT_KEYS for c in combos[:i]))
-                ):
+                if i > 0 and (recheck or submitting_combo(combo)):
                     cur = self._focused_info()
                     if cur[7] and combo not in PASSWORD_NAV_KEYS:
                         raise RuntimeError("That's a password field. The user must type it themselves.")
-                    if cur[1] == "explorer.exe" and "search" not in cur[3].casefold() and combo not in PASSWORD_NAV_KEYS:
-                        raise RuntimeError("Typing into Explorer's address bar is disabled. Use open or click instead.")
+                    if cur[1] == "explorer.exe":
+                        if combo in _EXPLORER_ADDRESS_KEYS:
+                            raise RuntimeError("Explorer's address bar is disabled. Use open or click instead.")
+                        if "search" not in cur[3].casefold() and combo not in PASSWORD_NAV_KEYS:
+                            raise RuntimeError("Typing into Explorer's address bar is disabled. Use open or click instead.")
                     if submitting_combo(combo) and cur != info:
                         raise Changed("Focus moved before submitting. Look again.")
+                    if cur != info and combo not in PASSWORD_NAV_KEYS and (
+                        PROTECTED.search(cur[3]) or HARD_RISK.search(cur[3])
+                    ):
+                        raise Changed("Focus moved to a sensitive control. Look again.")
                 press(combo)
+                if not plain_char(combo):
+                    recheck = True
                 if act.number and i < len(combos) - 1:
                     stop.wait(act.number / 1000)
             return ""

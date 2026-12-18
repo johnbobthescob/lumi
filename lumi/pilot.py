@@ -35,7 +35,10 @@ NAMED = {
 CALM_KEYS = {"shift", "ctrl+a", "ctrl+c", "home", "end", "left", "right", "backspace", "delete"}
 PASSWORD_NAV_KEYS = frozenset({"tab", "shift+tab", "escape", "up", "down", "left", "right"})
 IDE_PROCESSES = frozenset({
-    "code.exe", "cursor.exe", "windsurf.exe", "devenv.exe", "pycharm64.exe", "idea64.exe",
+    "code.exe", "code - insiders.exe", "cursor.exe", "windsurf.exe", "vscodium.exe", "codium.exe",
+    "devenv.exe", "pycharm64.exe", "pycharm.exe", "idea64.exe", "idea.exe", "webstorm64.exe",
+    "rider64.exe", "goland64.exe", "clion64.exe", "phpstorm64.exe", "rubymine64.exe",
+    "datagrip64.exe", "studio64.exe", "zed.exe", "sublime_text.exe", "notepad++.exe",
 })
 IDE_CHORDS = frozenset({"ctrl+`", "ctrl+shift+`", "ctrl+shift+p", "f1"})
 POINTS = {"move", "click", "double", "right", "drag", "scroll"}
@@ -488,6 +491,11 @@ class Scanner:
 def nav_only(action):
     """True when a keyboard action sends only non-editing navigation keys."""
     return action.verb in ("key", "keys") and all(k in PASSWORD_NAV_KEYS for k in action.text.split())
+
+
+def plain_char(combo):
+    """True when a normalized key combo is a single plain printable character."""
+    return len(combo) == 1 and combo.isprintable()
 
 
 def submitting_combo(combo):

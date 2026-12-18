@@ -26,6 +26,7 @@ class FakeBrowser:
             "dialog": False, "id": "q", "name": "q",
         }
         self.tab_list = [{"id": "a", "title": "Home / X", "url": "https://x.com/home"}, {"id": "b", "title": "Docs", "url": "https://docs.rs"}]
+        self.child_frames = []
 
     def start(self, rect, stop=None):
         self.calls.append(("start", rect))
@@ -53,7 +54,10 @@ class FakeBrowser:
         if method == "Page.getNavigationHistory":
             return {"currentIndex": 1, "entries": [{"id": 7}, {"id": 8}]}
         if method == "Page.getFrameTree":
-            return {"frameTree": {"frame": {"id": "f1", "url": self.tab_list[0]["url"]}}}
+            tree = {"frame": {"id": "f1", "url": self.tab_list[0]["url"]}}
+            if self.child_frames:
+                tree["childFrames"] = self.child_frames
+            return {"frameTree": tree}
         if method == "Page.createIsolatedWorld":
             return {"executionContextId": 9}
         if method == "Runtime.evaluate":
@@ -646,3 +650,228 @@ def test_l2_browser_http_uses_direct_loopback_connection(monkeypatch):
     with pytest.raises(OSError, match="HTTP 500"):
         b.http("/json/list")
     assert seen[0] == ("127.0.0.1", 9222, 3) and seen[1] == ("GET", "/json/version")
+
+
+@pytest.mark.parametrize("seq, trigger", [
+    (["enter", "h", "u", "n", "t"], "enter"),
+    (["alt+p", "ctrl+v"], "alt+p"),
+    (["shift+f6", "a"], "shift+f6"),
+])
+def test_browser_keys_rechecks_password_after_any_non_plain_key(desk, monkeypatch, seq, trigger):
+    desk.browser.focused.update({"tag": "input", "type": "text", "label": "Email", "password": False})
+    stop = threading.Event()
+    view = desk.observe(stop)
+    act = parse_line({"do": "keys", "seq": seq}, view.image.size)
+    label = desk.identify(view, act, stop)
+    sent = []
+
+    def shift_to_pw(combo):
+        sent.append(combo)
+        if combo == trigger:
+            desk.browser.focused.update({"tag": "input", "type": "password", "label": "Password", "password": True})
+
+    monkeypatch.setattr(desk, "press", shift_to_pw)
+    with pytest.raises(RuntimeError, match="password"):
+        desk.execute(view, act, label, stop)
+    assert sent == [trigger]
+
+
+def test_browser_keys_alt_left_rechecks_url_and_focus(desk, monkeypatch):
+    from lumi.pilot import Changed
+
+    stop = threading.Event()
+    view = desk.observe(stop)
+
+    # Case 1: alt+left navigates back to a private URL -> blocked before typing "a".
+    act = parse_line({"do": "keys", "seq": ["alt+left", "a", "b"]}, view.image.size)
+    label = desk.identify(view, act, stop)
+    sent = []
+
+    def back_to_private(combo):
+        sent.append(combo)
+        if combo == "alt+left":
+            desk.browser.tab_list[0]["url"] = "http://127.0.0.1:8080/admin"
+
+    monkeypatch.setattr(desk, "press", back_to_private)
+    with pytest.raises(RuntimeError, match="Blocked redirect"):
+        desk.execute(view, act, label, stop)
+    assert sent == ["alt+left"]
+
+    # Case 2: alt+left navigates back to another public page -> refused before typing "a".
+    desk.browser.tab_list[0]["url"] = "https://x.com/home"
+    label = desk.identify(view, act, stop)
+    sent.clear()
+
+    def back_to_other_public(combo):
+        sent.append(combo)
+        if combo == "alt+left":
+            desk.browser.tab_list[0]["url"] = "https://other.example/page"
+            desk.browser.focused["url"] = "https://other.example/page"
+
+    monkeypatch.setattr(desk, "press", back_to_other_public)
+    with pytest.raises(Changed, match="page or focused field changed"):
+        desk.execute(view, act, label, stop)
+    assert sent == ["alt+left"]
+
+
+def test_browser_plain_keys_are_cheap_and_ordinary_use_is_prompt_free(desk, monkeypatch):
+    from lumi.pilot import review_reason
+
+    stop = threading.Event()
+    view = desk.observe(stop)
+
+    # Typing "hello" via keys in a search box does not re-inspect focus per char and needs no review.
+    active_calls = []
+    real_active = desk._active_element
+
+    def counted_active():
+        active_calls.append(1)
+        return real_active()
+
+    monkeypatch.setattr(desk, "_active_element", counted_active)
+    seq = parse_line({"do": "keys", "seq": ["h", "e", "l", "l", "o"]}, view.image.size)
+    label = desk.identify(view, seq, stop)
+    assert not review_reason(seq, label, opaque=desk.target_opaque)
+    active_calls.clear()
+    desk.execute(view, seq, label, stop)
+    assert len(active_calls) == 1  # only the upfront _verify_focus, not per char
+
+    # Tab between ordinary fields stays prompt-free and succeeds.
+    tab_seq = parse_line({"do": "keys", "seq": ["tab", "tab"]}, view.image.size)
+    label = desk.identify(view, tab_seq, stop)
+    assert not review_reason(tab_seq, label, opaque=desk.target_opaque)
+    desk.execute(view, tab_seq, label, stop)
+
+    # Right-click on an ordinary element succeeds without review.
+    desk.browser.node = ("a", {"href": "https://docs.rs"}, "Documentation")
+    rc = parse_line({"do": "right", "x": 100, "y": 100}, view.image.size)
+    label = desk.identify(view, rc, stop)
+    assert label == "Documentation" and not review_reason(rc, label, opaque=desk.target_opaque)
+    desk.execute(view, rc, label, stop)
+    px, py = view.position((100, 100))
+    assert ("mousePressed", px, py, "right", 1) in desk.browser.calls
+
+
+def test_browser_refuses_right_and_drag_on_password_input(desk):
+    stop = threading.Event()
+    view = desk.observe(stop)
+    for node in (
+        ("input", {"type": "password"}, ""),
+        ("input", {"type": "text", "autocomplete": "current-password"}, ""),
+    ):
+        desk.browser.node = node
+        desk.browser.calls.clear()
+        for body in (
+            {"do": "right", "x": 100, "y": 100},
+            {"do": "drag", "x": 10, "y": 10, "x2": 100, "y2": 100},
+        ):
+            act = parse_line(body, view.image.size)
+            with pytest.raises(RuntimeError, match="password"):
+                desk.identify(view, act, stop)
+            with pytest.raises(RuntimeError, match="password"):
+                desk.execute(view, act, "", stop)
+        assert not any(c[0] == "mousePressed" for c in desk.browser.calls)
+
+
+def test_target_at_marks_closed_shadow_and_custom_elements_opaque(desk):
+    from lumi.browser import _TARGET_ANCESTOR_JS, Browser
+    from lumi.providers import Stopped
+
+    assert "shadowRoot" in _TARGET_ANCESTOR_JS
+
+    def make_browser(node_desc, js_val):
+        b = Browser()
+
+        def fake_call(method, **params):
+            if method == "DOM.getNodeForLocation":
+                return {"backendNodeId": 77, "frameId": "f1"}
+            if method == "DOM.describeNode":
+                return {"node": node_desc}
+            if method == "Page.createIsolatedWorld":
+                return {"executionContextId": 3}
+            if method == "DOM.resolveNode":
+                return {"object": {"objectId": "obj-77"}}
+            if method == "Runtime.callFunctionOn":
+                return {"result": {"value": js_val}}
+            return {}
+
+        b.call = fake_call
+        return b
+
+    plain_js = {"tag": "div", "role": "", "type": "", "autocomplete": "", "label": "Card",
+                "password": False, "dialog": False, "opaque": False}
+
+    # Closed shadowRoot on a <div> host -> opaque=True even if JS reports opaque=False.
+    closed_info = make_browser(
+        {"localName": "div", "attributes": [], "shadowRoots": [{"shadowRootType": "closed"}]},
+        plain_js,
+    ).target_at(50, 50)
+    assert closed_info["opaque"] is True
+
+    # Custom element with no open shadowRoot -> opaque=True.
+    custom_info = make_browser(
+        {"localName": "my-pay-button", "attributes": []},
+        dict(plain_js, tag="my-pay-button"),
+    ).target_at(50, 50)
+    assert custom_info["opaque"] is True
+
+    # Custom element with an open shadowRoot -> opaque=False.
+    open_info = make_browser(
+        {"localName": "my-open-card", "attributes": [], "shadowRoots": [{"shadowRootType": "open"}]},
+        dict(plain_js, tag="my-open-card"),
+    ).target_at(50, 50)
+    assert open_info["opaque"] is False
+
+    # Opaque clicks require review even in full_trust, while ordinary links stay prompt-free.
+    stop = threading.Event()
+    view = desk.observe(stop)
+    task = Task("click it", CODEX, "terra", full_trust=True)
+    for target in (closed_info, custom_info):
+        desk.browser.target_at = lambda x, y, t=target: t
+        decline = Mock(return_value=False)
+        with pytest.raises(Stopped):
+            task.authorize(desk, view, parse_line({"do": "click", "x": 50, "y": 50}, view.image.size), decline)
+        decline.assert_called_once()
+
+    desk.browser.target_at = lambda x, y: {
+        "tag": "a", "role": "", "type": "", "attrs": {}, "text": "Docs", "label": "Docs",
+        "backend_id": 5, "frame_id": "f1", "password": False, "dialog": False, "opaque": False,
+    }
+    approve = Mock(return_value=True)
+    task.authorize(desk, view, parse_line({"do": "click", "x": 50, "y": 50}, view.image.size), approve)
+    approve.assert_not_called()
+
+
+def test_check_current_url_fails_closed_on_empty_and_checks_child_frames(desk, monkeypatch):
+    screenshot = Mock(wraps=desk.browser.screenshot)
+    monkeypatch.setattr(desk.browser, "screenshot", screenshot)
+
+    # Empty URL fails closed and never screenshots.
+    desk.browser.tab_list[0]["url"] = ""
+    with pytest.raises(RuntimeError, match="Cannot verify"):
+        desk.observe(threading.Event())
+    screenshot.assert_not_called()
+
+    # Public page embedding a private iframe (direct or nested) is blocked before screenshot.
+    desk.browser.tab_list[0]["url"] = "https://example.com/article"
+    for child_frames in (
+        [{"frame": {"id": "f2", "url": "http://127.0.0.1:8080/secret"}}],
+        [{"frame": {"id": "f2", "url": "https://www.youtube.com/embed/abc"},
+          "childFrames": [{"frame": {"id": "f3", "url": "http://127.0.0.1:8080/inner"}}]}],
+    ):
+        desk.browser.child_frames = child_frames
+        desk.browser.calls.clear()
+        with pytest.raises(RuntimeError, match="Blocked redirect"):
+            desk.observe(threading.Event())
+        screenshot.assert_not_called()
+        assert ("Page.navigate", {"url": "about:blank"}) in desk.browser.calls
+
+    # Public page with a normal YouTube embed + about:blank + about:srcdoc + empty frame stays observable.
+    desk.browser.child_frames = [
+        {"frame": {"id": "f2", "url": "https://www.youtube.com/embed/dQw4w9WgXcQ"}},
+        {"frame": {"id": "f3", "url": "about:blank"}},
+        {"frame": {"id": "f4", "url": "about:srcdoc"}},
+        {"frame": {"id": "f5", "url": ""}},
+    ]
+    assert desk.observe(threading.Event()) is not None
+    screenshot.assert_called_once()
