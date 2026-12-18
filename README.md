@@ -12,7 +12,23 @@
 
 <p align="center"><b>Your voice-first AI partner on Windows — weaving your browser, desktop, and coding agents together like threads on a loom.</b></p>
 
-**Download** [Lumi-windows-x64.zip](https://github.com/johnbobthescob/lumi/releases/latest), unzip it, and run `Lumi.exe`. You’ll still need to sign in to Codex CLI or Claude Code.
+## Install
+
+**Requirements** — Windows 10/11 x64 and a signed-in [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://code.claude.com/docs/en/quickstart). Browser mode also needs Brave, Chrome, or Edge.
+
+Run this in PowerShell to install Lumi for your account. The [script](install.ps1) checks the ZIP against the release's SHA-256 checksum. No administrator access is required.
+
+```powershell
+irm https://raw.githubusercontent.com/johnbobthescob/lumi/main/install.ps1 | iex
+```
+
+Or download [LumiSetup.exe](https://github.com/johnbobthescob/lumi/releases/latest/download/LumiSetup.exe). Lumi isn't code-signed yet. If SmartScreen says **Windows protected your PC**, verify the download came from this repository before choosing **More info** → **Run anyway**.
+
+**Uninstall** through Windows Settings → Apps → Lumi. For a PowerShell install, you can also run the command below. Both methods keep your data. Append `-RemoveData` to the command to erase Lumi's roaming and local data too.
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/johnbobthescob/lumi/main/install.ps1))) -Uninstall
+```
 
 > **Why "Lumi"?** From *loom* — weaving multiple threads into finished fabric. Lumi sits on top of the tools and AI subscriptions you already have (Codex, Claude Code, and your own browser), turning voice commands into parallel browser threads, rapid research, and finished builds while you keep working.
 
@@ -39,35 +55,6 @@ Press **Shift + Caps Lock**, say what you want (*"build me a snake game"*, *"gra
 - **Trust modes (`Standard` vs `Full`).** Safe open-source defaults out of the box (`Standard`), plus a user-controlled **Full Trust** switch in Settings for power users who want zero soft-countdown friction on their own machine.
 - **Rust-accelerated hooks & screen capture.** Optional native Rust DLLs (`native/hooks` and `native/fast`) keep global keyboard/mouse hooks lag-free and screenshots snappy, with clean Python fallbacks.
 - **Plan-limit meter, task queue, routines & Test & repair.** Tracks your ChatGPT/Claude usage logs, queues tasks for later, runs optional Markdown routines, and includes a built-in self-diagnostic tool (*"check yourself"*).
-
----
-
-## Requirements
-
-- **Windows 11, 64-bit** (Windows 10 may work, untested)
-- **Python 3.12 (64-bit)** (when running from source)
-- One of:
-  - [Codex CLI](https://github.com/openai/codex) signed in with your ChatGPT account (recommended)
-  - [Claude Code](https://docs.claude.com/en/docs/claude-code) signed in
-- Brave, Chrome, or Edge installed (for Lumi's side-by-side browser mode)
-
----
-
-## Quick Start (From Source)
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe start.py
-```
-
-Or build a portable Windows executable (`dist\Lumi`):
-
-```powershell
-.\.venv\Scripts\python.exe build.py
-```
-
-`build.py` also compiles the optional Rust accelerators in `native/hooks` and `native/fast` when [Rust](https://rustup.rs) is installed. Set `LUMI_PYTHON_HOOKS=1` or `LUMI_PYTHON_FAST=1` to force the pure-Python fallbacks.
 
 ---
 
@@ -132,6 +119,28 @@ Key modules in `lumi/`:
 - **Local-first speech & logs:** On-device speech never leaves your PC. Task logs (`%LOCALAPPDATA%\Lumi\lumi.log`) never store screenshots, audio, or typed text.
 - **No credential scraping:** Logins stay inside the official Codex / Claude CLIs. Local loopback API (`127.0.0.1` only) requires a random local token.
 - **Private soul:** `personal/` is gitignored so your personal `SOUL.md` and `USER.md` never leak into public commits.
+
+---
+
+## Run from source
+
+Install 64-bit Python 3.12, then run these commands from the repository root.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe start.py
+```
+
+Or build a portable Windows executable (`dist\Lumi`):
+
+```powershell
+.\.venv\Scripts\python.exe build.py
+```
+
+`build.py` also compiles the optional Rust accelerators in `native/hooks` and `native/fast` when [Rust](https://rustup.rs) is installed. Set `LUMI_PYTHON_HOOKS=1` or `LUMI_PYTHON_FAST=1` to force the pure-Python fallbacks.
+
+With Inno Setup 6 installed, run `build.py --installer` with the same Python interpreter to also produce `dist/LumiSetup.exe`, `dist/Lumi-windows-x64.zip`, and `dist/SHA256SUMS.txt`.
 
 ---
 
