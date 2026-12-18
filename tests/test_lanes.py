@@ -259,6 +259,8 @@ def test_reviews_wait_for_their_own_card_and_decision(monkeypatch):
     blue = owner.driving
     owner.route_voice("Orange, open GitHub")
     orange = owner.driving
+    timer = Mock()
+    monkeypatch.setattr(drive, "QTimer", timer)
     cards = [Mock(), Mock()]
     sheet = Mock(side_effect=cards)
     for key in ("label", "preview", "button"):
@@ -268,6 +270,7 @@ def test_reviews_wait_for_their_own_card_and_decision(monkeypatch):
     owner.review_step(blue, tickets[0])
     owner.review_step(orange, tickets[1])
     assert sheet.call_count == 1 and "Blue" in sheet.call_args.args[1]
+    timer.assert_not_called()
     assert not any(t.decision.is_set() for t in tickets)
     cards[0].finished.connect.call_args.args[0](0)
     assert blue.stop.is_set() and not tickets[0].approved

@@ -17,6 +17,7 @@ def owner():
     window.tray = Mock()
     window.settings = Mock()
     window.start_drive = Mock()
+    window.confirm_bridge = Mock(return_value=True)
     window.light = Mock()
     window.lane_owners = {}
     return window
@@ -97,3 +98,16 @@ def test_idle_tick_only_schedules_light_work(owner, monkeypatch):
     assert [call.args[0] for call in owner.light.submit.call_args_list] == [owner._refresh_usage, owner._due_tasks]
     assert "routine" not in pilot.SERVICES
     assert "routine" not in owner.services_for_task()
+
+
+def test_bridge_requires_approval_before_dispatch_and_rechecks_workspace(owner):
+    owner.settings.value.side_effect = {}.get
+    owner._bridge_set = Mock()
+    owner.confirm_bridge.return_value = False
+    owner.run_bridge_task("one", "ask")
+    owner.confirm_bridge.assert_called_once_with("ask")
+    owner.start_drive.assert_not_called()
+    owner.confirm_bridge.return_value = True
+    owner.settings.value.side_effect = [config.BROWSER_MODE, config.SCREEN_MODE]
+    owner.run_bridge_task("two", "ask")
+    owner.start_drive.assert_not_called()

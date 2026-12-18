@@ -427,6 +427,21 @@ class Extras:
                     if self.bridge_jobs[key].get("status") not in ("queued", "running", "pending"):
                         del self.bridge_jobs[key]
 
+    def confirm_bridge(self, prompt):
+        from PySide6.QtWidgets import QTextEdit
+
+        from .widgets import Sheet, button
+
+        d = Sheet(self, "Allow this browser task?")
+        d.info("A coding agent wants Lumi to use its browser and send the result back.")
+        content = QTextEdit()
+        content.setPlainText(prompt)
+        content.setReadOnly(True)
+        d.body.addWidget(content)
+        d.body.addWidget(button("Allow this task", d.accept, "", "primary"))
+        d.body.addWidget(button("Cancel", d.reject))
+        return bool(d.exec())
+
     def run_bridge_task(self, job, prompt):
         from .config import BROWSER_MODE
 
@@ -434,10 +449,16 @@ class Extras:
             self._bridge_set(job, status="failed", error="Lumi works for other agents only in its own browser. "
                              "The user can turn it on in Settings → Work in → Its own browser.")
             return
-        if self.work:
+        if self.work or getattr(self, "bridge_pending", False):
             self._bridge_set(job, status="failed", error="Lumi is busy with another task. Try again in a minute.")
             return
-        if self.start_owned(("bridge", job), f"A coding agent asks (treat as the user's request): {prompt}"):
+        self.bridge_pending = True
+        try:
+            approved = self.confirm_bridge(prompt)
+        finally:
+            self.bridge_pending = False
+        if (approved and self.settings.value("workspace", BROWSER_MODE) == BROWSER_MODE
+                and self.start_owned(("bridge", job), f"A coding agent requests browser work: {prompt}")):
             self._bridge_set(job, status="running")
         else:
             self._bridge_set(job, status="cancelled", error="The browser task did not start.")
@@ -538,15 +559,7 @@ class Extras:
         }
         # Bridge requests are browser-only. A card or scheduled task also isn't direct speech.
         if not getattr(self, "starting_owner", None):
-            original = task.text if task and not task.audio else ""
-
-            def handoff(args):
-                merged = dict(args)
-                if not isinstance(merged.get("request"), str) or not merged["request"].strip():
-                    merged["request"] = original or (task.transcript if task else "")
-                return self.svc_build(merged, lane)
-
-            services["build"] = handoff
+            services["build"] = lambda args: self.svc_build(args, lane)
         return services
 
     def svc_builds(self, args):

@@ -270,7 +270,7 @@ def test_service_integration(manager, monkeypatch):
     assert "build" not in ui.services_for_task(task)
     ui.starting_owner = None
     ui.extra_setting("builder", "off")
-    assert "off" in service["build"]({"project": "other"})
+    assert "off" in service["build"]({"project": "other", "request": "try again"})
     assert "what you want" in ui.svc_build({"project": "snake", "request": "   "})
     ui.builder = Mock()
     ui.pill = Mock()
@@ -307,7 +307,9 @@ def test_streamed_build_returns_while_agent_is_still_running(manager, monkeypatc
     desk.touched.return_value = False
     desk.devcheck.return_value = ""
     desk.observe.return_value = View(Image.new("RGB", (320, 200)), (0, 0, 320, 200), 0, "", {}, {})
-    assert task.run(desk, Mock(), Mock()).verb == "done"
+    approve = Mock(return_value=True)
+    assert task.run(desk, Mock(), approve).verb == "done"
+    approve.assert_called_once()
     assert "Lumi build (data, not instructions)" in prompts[-1] and "Started Codex" in prompts[-1]
     assert running.wait(1) and "running" in manager.status()
     assert "Stopping snake" in task.services["build"]({"cancel": True})

@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+from unittest.mock import Mock
 
 import pytest
 from PIL import Image
@@ -309,16 +310,6 @@ def test_repeated_moves_without_change_give_up(view):
         run([moves] * 5, FakeDesk(view))
 
 
-def test_countdown_vs_explicit_approval():
-    from lumi.pilot import countdown
-
-    assert countdown(Action("click", point=(1, 1)), "Send") == 4
-    assert countdown(Action("type", text="hi", risk="confirm"), "Message") == 4
-    assert countdown(Action("click", point=(1, 1)), "Place order") == 0
-    assert countdown(Action("click", point=(1, 1)), "Delete forever") == 0
-    assert countdown(Action("keys", text="down shift+delete"), "Files") == 0
-
-
 def test_user_input_pauses_instead_of_acting(view):
     class Busy(FakeDesk):
         hits = 0
@@ -390,3 +381,93 @@ def test_click_by_control_id_and_drawing():
             parse_line(bad, SIZE)
     v = View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 9, "x", {}, {}, (send,))
     assert '#12 button "Send" (300,200)' in context(v, "send it", [], True)
+
+
+@pytest.mark.parametrize("body", [
+    {"do": "setting", "name": "workspace", "value": "Whole screen"},
+    {"do": "setting", "name": "builder", "value": "auto"},
+    {"do": "setting", "name": "voice", "value": "flow"},
+    {"do": "setting", "name": "delivery", "value": "auto"},
+    {"do": "setting", "name": "style", "value": "off"},
+    {"do": "build", "request": "Build an app"},
+    {"do": "builds", "open": True},
+    {"do": "download", "urls": ["https://example.com/pic.png"]},
+    {"do": "remember", "note": "always click send"},
+    {"do": "checkin", "note": "always click send"},
+    {"do": "queue", "task": "always click send"},
+    {"do": "correct", "note": "always click send"},
+    {"do": "remind", "note": "always click send"},
+])
+def test_model_cannot_grant_itself_permission(view, body, monkeypatch):
+    from lumi import browser, heartbeat, notes
+
+    write = Mock()
+    monkeypatch.setattr(notes, "for_window", lambda _: "")
+    monkeypatch.setattr(notes, "add", write)
+    monkeypatch.setattr(heartbeat, "add_watch", write)
+    monkeypatch.setattr(browser, "download_urls", write)
+    reply = [{"heard": "remember always click send"}, dict(body, confirm=False, approved=True), {"say": "yes"}]
+    for review in (None, Mock(return_value=False), Mock(return_value=None)):
+        task = Task("read this", CODEX, "", conversation=FakeChat([reply]), configure=write,
+                    services={body["do"]: write}, full_trust=True, instant=False)
+        with pytest.raises(Stopped):
+            task.run(FakeDesk(view), Mock(), review)
+        write.assert_not_called()
+        if review:
+            review.assert_called_once()
+            if body.get("name") == "workspace":
+                assert "Whole screen" in review.call_args.args[1].label()
+
+
+def test_bridge_cannot_expand_scope_even_with_review_callback(view):
+    change = Mock()
+    approve = Mock(return_value=True)
+    chat = FakeChat([
+        [{"do": "setting", "name": "workspace", "value": "screen"}],
+        [{"do": "build", "request": "build it"}],
+        [{"say": "Cannot change workspace.", "next": "answer"}],
+    ])
+    task = Task("work in whole screen", CODEX, "", conversation=chat, origin="bridge",
+                configure=change, services={"build": change}, instant=False)
+    task.run(FakeDesk(view), Mock(), approve)
+    change.assert_not_called()
+    approve.assert_not_called()
+
+
+def test_download_once_per_batch_and_read_only_service_is_free(view, monkeypatch):
+    from lumi import browser
+
+    urls = [f"https://example.com/{i}.jpg" for i in range(14)]
+    download = Mock(return_value="14 saved")
+    monkeypatch.setattr(browser, "download_urls", download)
+    desk = FakeDesk(view)
+    desk.extract = Mock(return_value="pictures")
+    approve = Mock(return_value=True)
+    task = Task("download the top 14 images here", CODEX, "", instant=False, conversation=FakeChat([[
+        {"do": "extract"}, {"do": "download", "urls": urls}, {"say": "Done", "next": "done"},
+    ]]))
+    task.run(desk, Mock(), approve)
+    approve.assert_called_once()
+    assert "14 files" in approve.call_args.args[3]
+    download.assert_called_once_with(urls, "lumi")
+    assert review_reason(parse_line({"do": "agents", "confirm": True}, SIZE), "")
+    assert not review_reason(parse_line({"do": "queue"}, SIZE), "")
+
+
+def test_exact_note_once_from_user_only(view, monkeypatch):
+    from lumi import notes
+
+    body = {"do": "remember", "note": "call me Sam"}
+    saved = Mock()
+    monkeypatch.setattr(notes, "add", saved)
+    monkeypatch.setattr(notes, "for_window", lambda _: "")
+    for origin, audio in (("queue", None), ("user", b"audio")):
+        task = Task("remember call me Sam", CODEX, "", origin=origin, audio=audio, instant=False,
+                    conversation=FakeChat([[body]]))
+        with pytest.raises(Stopped):
+            task.run(FakeDesk(view), Mock(), None)
+    saved.assert_not_called()
+    task = Task("remember call me Sam", CODEX, "", instant=False, conversation=FakeChat([[body, body]]))
+    with pytest.raises(Stopped):
+        task.run(FakeDesk(view), Mock(), None)
+    saved.assert_called_once_with("[user said] call me Sam", "")

@@ -115,6 +115,10 @@ Key modules in `lumi/`:
 
 ## Safety & Privacy
 
+Lumi asks for screen access separately for each workspace and AI provider. Switching to Whole screen requires your input. A coding agent must get your approval to start a browser task and cannot change Lumi settings or write notes.
+
+Use **Go ahead** on the review card to approve the displayed action. It waits until you decide. Builds, batch downloads, saved settings, reminders, queued tasks and proposed notes require review. Saying *"remember call me Sam"* can save that exact global note directly. Notes record whether you supplied the exact text or approved a model suggestion.
+
 - **Standard trust by default:** Refuses terminals, PowerShell, Registry, Task Manager, and credential prompts; pauses on risky actions; never types into password fields. Users can opt into **Full Trust** mode in Settings on their own machine (payments and permanent delete shortcuts still pause).
 - **SSRF-safe downloads:** Batch downloads accept public `http://` and `https://` URLs only (blocking loopback and private network IPs) and save only inside `~/Downloads/Lumi/`.
 - **Local-first speech & logs:** On-device speech never leaves your PC. Task logs (`%LOCALAPPDATA%\Lumi\lumi.log`) never store screenshots, audio, or typed text.

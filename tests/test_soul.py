@@ -29,14 +29,14 @@ def test_soul_reads_personal_files_with_fallback(tmp_path, monkeypatch):
     assert "Be direct and fun." not in combined
 
 
-def test_full_trust_unlocks_terminals_and_skips_soft_confirmations():
+def test_full_trust_still_requires_confirmation():
     with pytest.raises(ValueError, match="off limits"):
         pilot.parse_line({"do": "open", "app": "PowerShell"}, (1000, 600))
     assert pilot.review_reason(pilot.Action("click", risk="confirm"), "Send") != ""
 
     act = pilot.parse_line({"do": "open", "app": "PowerShell"}, (1000, 600), full_trust=True)
     assert act.verb == "open" and act.text == "PowerShell"
-    assert pilot.review_reason(pilot.Action("click", risk="confirm"), "Send", full_trust=True) == ""
+    assert pilot.review_reason(pilot.Action("click", risk="confirm"), "Send", full_trust=True) != ""
     assert pilot.review_reason(pilot.Action("click"), "Windows Terminal", full_trust=True) == ""
     assert pilot.review_reason(pilot.Action("click"), "Pay now", full_trust=True) != ""
 

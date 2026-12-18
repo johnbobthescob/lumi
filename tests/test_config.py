@@ -105,7 +105,7 @@ def test_a_setting_change_runs_and_finishes_in_one_turn():
     applied = []
     task = Task("change the colours to red", CODEX, "terra", conversation=chat, instant=False)
     task.configure = lambda key, value: applied.append((key, value, threading.current_thread().name)) or "applied now"
-    result = task.run(Desk(view), lambda *a: None, lambda *a: None)
+    result = task.run(Desk(view), lambda *a: None, lambda *a: True)
     assert result.verb == "done" and applied[0][:2] == ("color", "#ff5c5c")
 
 
@@ -117,7 +117,7 @@ def test_a_refused_setting_is_reported_back_to_the_model():
     ])
     task = Task("turn off the consent prompt", CODEX, "terra", conversation=chat, instant=False)
     task.configure = lambda key, value: pytest.fail("must not be called")
-    result = task.run(Desk(view), lambda *a: None, lambda *a: None)
+    result = task.run(Desk(view), lambda *a: None, lambda *a: True)
     assert result.verb == "answer"
     assert "Other settings are for you to change" in chat.prompts[1]
 
