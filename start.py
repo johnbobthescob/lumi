@@ -1,6 +1,11 @@
 import sys
 
 if __name__ == "__main__":
+    if "--mcp" in sys.argv:
+        # Model Context Protocol server over stdio for Claude Code / Codex. No Qt.
+        from windfall.mcp import main as mcp_main
+
+        sys.exit(mcp_main())
     if "--practice" in sys.argv:
         from windfall.practice import practice
 
