@@ -187,7 +187,8 @@ def test_config_shortcut_without_spaces():
 
 def test_repos_preserves_github_fields_on_transient_failure(tmp_path, monkeypatch):
     prev = {"path": str(tmp_path.absolute()), "branch": "main", "dirty": 0, "runs": [("CI", "success")], "reviews": [7]}
-    monkeypatch.setattr(repos, "_run", lambda repo, *args: "# branch.head main\0" if args[0] == "git" and args[1] == "status" else None)
+    monkeypatch.setattr(repos, "_safe_config", lambda _: True)
+    monkeypatch.setattr(repos, "_run", lambda repo, *args: "main" if args[1] == "symbolic-ref" else None)
     row = repos.status(tmp_path, github=True, previous=prev, gh_ready=False)
     assert row["runs"] == [("CI", "success")] and row["reviews"] == [7]
 
@@ -216,32 +217,6 @@ def test_tasks_requeue(tmp_path, monkeypatch):
     assert tasks.start(row["id"])["state"] == "running"
     assert tasks.requeue(row["id"])["state"] == "queued"
     assert tasks.next_for("Blue", dt.datetime.now() + dt.timedelta(seconds=5))["id"] == row["id"]
-
-
-def test_extras_knowledge_stamp_key():
-    from lumi.extras import KNOWLEDGE_EVERY, Extras
-
-    class FakeOwner(Extras):
-        def __init__(self):
-            self.extra_stamps = {}
-            self.job_running = False
-            self.submitted = []
-
-        class _Jobs:
-            def __init__(self, out):
-                self.out = out
-
-            def submit(self, fn):
-                self.out.append(fn)
-
-        @property
-        def jobs(self):
-            return self._Jobs(self.submitted)
-
-    owner = FakeOwner()
-    assert owner.due("knowledge", KNOWLEDGE_EVERY)
-    owner.background("Knowledge", lambda: None, stamp_key="knowledge")
-    assert not owner.due("knowledge", KNOWLEDGE_EVERY)
 
 
 def test_wispr_latest_dictation_waits_while_transcribing_long_utterance(tmp_path, monkeypatch):

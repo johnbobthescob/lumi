@@ -4,57 +4,66 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
 from pathlib import Path
 
 from .log import log
 
-_SKIP = {".git", ".venv", "venv", "node_modules", "__pycache__", "target", "dist",
-         "build", ".cache", ".idea", ".vs", "vendor", "packages", "bin", "obj"}
-_cache = {}
-_MARK = re.compile(r"\b(?:TODO|FIXME)\b", re.IGNORECASE)
 _RUNNING = {"queued", "in_progress", "pending", "waiting", "requested"}
 
 
-def roots():
-    home = Path(os.environ.get("USERPROFILE") or Path.home())
-    return [home / name for name in ("source", "projects", "Documents", ".t3/projects")]
+def trusted_paths():
+    """An empty/missing list means no monitoring, regardless of agent alerts."""
+    return list(dict.fromkeys(Path(raw) for raw in os.environ.get("LUMI_TRUSTED_REPOS", "").split(os.pathsep)
+                              if raw and Path(raw).is_absolute()))
 
 
-def _scan(root, depth=0):
+def _safe_config(repo):
+    """Only ordinary local checkouts. Reject includes and command-bearing config before spawning Git."""
+    git = repo / ".git"
+    config = git / "config"
     try:
-        if root.is_symlink() or root.is_junction():
-            return
-        if (root / ".git").exists():
-            yield root
-        elif depth < 3:
-            for entry in root.iterdir():
-                if entry.name.lower() not in _SKIP and entry.is_dir():
-                    yield from _scan(entry, depth + 1)
-    except OSError:
-        return
+        if any(p.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT for p in (repo, git, config)):
+            return False
+        if not git.is_dir() or (git / "commondir").exists() or (git / "config.worktree").exists():
+            return False
+        if not config.is_file() or config.stat().st_size > 1024 * 1024:
+            return False
+        for line in config.read_text(encoding="utf-8-sig").splitlines():
+            key = line.strip().lower()
+            if not key or key.startswith(("#", ";")):
+                continue
+            if key.endswith("\\") or "\0" in key:
+                return False
+            if key.startswith("["):
+                if re.match(r"\[\s*(?:filter|diff|credential|include)", key):
+                    return False
+                if not re.fullmatch(r'\[[\w.-]+(?:\s+"[^"]*")?\]\s*(?:[#;].*)?', key):
+                    return False
+            elif re.match(r"(?:sshcommand|pager)\b", key):
+                return False
+        return True
+    except (OSError, UnicodeError):
+        return False
 
 
-def discover(configured=(), search=None, ttl=900):
-    """Explicit paths first. Pass search=[] to disable discovery, ttl=0 to rescan."""
-    dirs = tuple(Path(p) for p in (roots() if search is None else search))
-    now = time.monotonic()
-    if dirs not in _cache or now - _cache[dirs][0] >= ttl:
-        _cache[dirs] = now, [repo for root in dirs for repo in _scan(root)]
-    paths = [Path(os.path.expandvars(p)).expanduser() for p in configured if p]
-    return list(dict.fromkeys(p.absolute() for p in paths + _cache[dirs][1] if (p / ".git").exists()))
+def discover(configured=None):
+    paths = trusted_paths() if configured is None else map(Path, configured)
+    return list(dict.fromkeys(p for p in paths if p.is_absolute() and _safe_config(p)))
 
 
 def _run(repo, *args):
     executable = shutil.which(args[0])
     if not executable:
         return None
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", GH_PROMPT_DISABLED="1",
-               GH_NO_UPDATE_NOTIFIER="1")
+               GH_NO_UPDATE_NOTIFIER="1", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="NUL",
+               GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
     if args[0] == "git":
-        args = ("git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL", *args[1:])
+        args = ("git", "--git-dir", str(repo / ".git"), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL", *args[1:])
     try:
         result = subprocess.run((executable, *args[1:]), cwd=repo, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, check=False, timeout=5, encoding="utf-8", errors="replace",
@@ -109,59 +118,18 @@ def _github(repo):
     return result
 
 
-def _todos(repo, base, untracked):
-    diff = _run(repo, "git", "diff", "--no-ext-diff", "--no-textconv", "--unified=0", *base, "--") or ""
-    lines = [line[1:].strip()[:160] for line in diff.splitlines()
-             if line.startswith("+") and not line.startswith("+++") and _MARK.search(line)]
-    for name in untracked[:32]:
-        if len(lines) >= 10:
-            break
-        path = repo / name
-        try:
-            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(repo.resolve()):
-                continue
-            with path.open("rb") as file:
-                chunk = file.read(65536)
-            if b"\0" not in chunk:
-                lines.extend(s.strip()[:160] for s in chunk.decode("utf-8", "replace").splitlines() if _MARK.search(s))
-        except OSError:
-            pass
-    return lines[:10]
-
-
 def status(repo, github=False, previous=None, now=None, *, gh_ready=None):
-    """Unix seconds. Only consecutive observations on the same branch establish dirty age."""
+    """Read refs and commit metadata only. Never refresh the index or inspect worktree contents."""
     repo = Path(repo).absolute()
-    now = time.time() if now is None else now
-    raw = _run(repo, "git", "status", "--porcelain=v2", "--branch", "-z", "-uall", "--ignore-submodules=all")
-    if not raw:
+    if not _safe_config(repo):
         return None
-    row = {"path": str(repo), "branch": "?", "dirty": 0, "ahead": None, "behind": None, "age": None, "todos": []}
-    untracked = []
-    records = iter(raw.split("\0"))
-    for item in records:
-        if item.startswith("# branch.head "):
-            row["branch"] = item[14:]
-        elif item.startswith("# branch.ab "):
-            ahead, behind = item[12:].split()
-            row.update(ahead=int(ahead), behind=-int(behind))
-        elif item.startswith(("1 ", "2 ", "u ", "? ")):
-            row["dirty"] += 1
-            if item.startswith("2 "):
-                next(records, None)
-            if item.startswith("? "):
-                untracked.append(item[2:])
-    stamp = (_run(repo, "git", "log", "-1", "--format=%ct") or "").strip()
+    branch = _run(repo, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
+    stamp = (_run(repo, "git", "log", "-1", "--format=%ct", "HEAD", "--") or "").strip()
+    if not branch and not stamp:
+        return None
+    row = {"path": str(repo), "branch": (branch or "detached").strip(), "age": None}
     if stamp.isdigit():
-        row["age"] = max(0, int(now - int(stamp)))
-    stashes = _run(repo, "git", "stash", "list", "--format=%H")
-    row["stashes"] = len(stashes.splitlines()) if stashes is not None else None
-    if row["dirty"]:
-        since = now
-        if previous and previous["branch"] == row["branch"] and previous["dirty"]:
-            since = previous.get("dirty_since", now)
-        row.update(dirty_since=since, dirty_days=int((now - since) // 86400),
-                   todos=_todos(repo, ["HEAD"] if stamp else ["--cached"], untracked))
+        row["age"] = max(0, int((time.time() if now is None else now) - int(stamp)))
     if github:
         if gh_ready is None:
             gh_ready = bool(shutil.which("gh")) and _run(repo, "gh", "auth", "status", "--hostname", "github.com") is not None
@@ -175,29 +143,13 @@ def status(repo, github=False, previous=None, now=None, *, gh_ready=None):
 
 
 def watch(paths, prev=(), github=False):
+    paths = discover(paths)
     old = {r["path"]: r for r in prev}
     gh_ready = None
     if github and paths:
         first = Path(paths[0]).absolute()
         gh_ready = bool(shutil.which("gh")) and _run(first, "gh", "auth", "status", "--hostname", "github.com") is not None
     return [r for p in paths if (r := status(p, github, old.get(str(Path(p).absolute())), gh_ready=gh_ready))]
-
-
-def status_text(repos):
-    lines = []
-    for r in repos:
-        parts = [f"{Path(r['path']).name} [{r['branch']}]", f"{r['dirty']} dirty"]
-        if r["ahead"] is not None:
-            parts += [f"+{r['ahead']}/-{r['behind']}"]
-        if r["age"] is not None:
-            parts.append(f"commit {r['age'] // 3600}h ago")
-        if r["stashes"]:
-            parts.append(f"{r['stashes']} stashes")
-        for key in ("runs", "reviews", "checks", "todos"):
-            if r.get(key):
-                parts.append(f"{key}: {r[key]}")
-        lines.append(" · ".join(parts))
-    return "\n".join(lines)[:10000]
 
 
 def changes(prev, now):
@@ -220,6 +172,4 @@ def changes(prev, now):
                 notes.append(f"{name} CI failed: {job}")
             elif state == "success" and before.get(job) in _RUNNING:
                 notes.append(f"{name} CI passed: {job}")
-        if row.get("dirty_days", 0) >= 2 > last.get("dirty_days", 0):
-            notes.append(f"{name} has been dirty for {row['dirty_days']} days")
     return notes

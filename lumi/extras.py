@@ -210,22 +210,12 @@ class Extras:
             self.extra_stamps["usage"] = time.monotonic()
             self.light.submit(self._refresh_usage)
         self.light.submit(self._due_tasks, now)
-        if self.due("repos", REPOS_EVERY):
-            alerts = self.settings.value("agentalerts", ON) == ON
-            has_repo_triggers = False
-            if not alerts:
-                try:
-                    from . import triggers
+        from . import repos
 
-                    has_repo_triggers = any(
-                        "ci" in r.get("when", {}) or "repo" in r.get("when", {})
-                        for r in triggers.list()
-                    )
-                except Exception:  # noqa: BLE001
-                    has_repo_triggers = False
-            if alerts or has_repo_triggers:
-                self.extra_stamps["repos"] = time.monotonic()
-                self.light.submit(self._watch_repos, alerts)
+        paths = repos.trusted_paths()
+        if paths and self.due("repos", REPOS_EVERY):
+            self.extra_stamps["repos"] = time.monotonic()
+            self.light.submit(self._watch_repos, paths[:24], self.settings.value("agentalerts", ON) == ON)
         try:
             from . import triggers
 
@@ -237,13 +227,13 @@ class Extras:
         except Exception as exc:  # noqa: BLE001
             log.warning("Reminders failed: %s", exc)
 
-    def _watch_repos(self, announce=True):
+    def _watch_repos(self, paths, announce=True):
         """Speak when CI or a PR's checks finish, or a review is requested. No model."""
         from . import repos, triggers
 
         try:
             prev = getattr(self, "repo_rows", None)
-            local = repos.watch(repos.discover()[:24], prev or (), github=False)
+            local = repos.watch(paths, prev or (), github=False)
             recent = sorted((r for r in local if r["age"] is not None and r["age"] < 7 * 86400),
                             key=lambda r: r["age"])[:5]
             rows = {r["path"]: r for r in local}

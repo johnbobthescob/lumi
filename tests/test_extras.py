@@ -88,9 +88,10 @@ def test_bridge_cancelled_before_and_after_start(owner):
 def test_idle_tick_only_schedules_light_work(owner, monkeypatch):
     from lumi import pilot, triggers
 
+    monkeypatch.delenv("LUMI_TRUSTED_REPOS", raising=False)
     owner.extra_stamps = {}
     owner.idle_now = lambda: 600
-    owner.settings.value.side_effect = {"agentalerts": extras.OFF}.get
+    owner.settings.value.side_effect = {"agentalerts": extras.ON}.get
     monkeypatch.setattr(triggers, "feed", lambda _: [])
     owner.extras_tick()
     assert [call.args[0] for call in owner.light.submit.call_args_list] == [owner._refresh_usage, owner._due_tasks]

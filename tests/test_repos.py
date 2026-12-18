@@ -1,5 +1,7 @@
-﻿import shutil
+﻿import os
+import shutil
 import subprocess
+from unittest.mock import Mock
 
 import pytest
 
@@ -23,52 +25,46 @@ def git(repo, *args):
                    cwd=repo, capture_output=True, check=True)
 
 
-def test_discovery(tmp_path):
-    def create(name):
-        root = tmp_path / name
-        (root / ".git").mkdir(parents=True)
-        return root
-
-    first = create("projects/group/sample")
-    extra = create("outside")
-    create("projects/node_modules/dep")
-    create("projects/.venv/dep")
-    create("projects/a/b/c/d")
-    roots = [tmp_path / "projects"]
-    assert repos.discover([extra, first], roots) == [extra, first]
-    second = create("projects/a/b/c")
-    assert repos.discover([], roots) == [first]
-    assert set(repos.discover([], roots, ttl=0)) == {first, second}
+def test_only_explicit_absolute_roots(repo, monkeypatch):
+    monkeypatch.delenv("LUMI_TRUSTED_REPOS", raising=False)
+    assert repos.discover() == []
+    monkeypatch.setenv("LUMI_TRUSTED_REPOS", os.pathsep.join([".", str(repo.parent), str(repo), str(repo)]))
+    assert repos.discover() == [repo]
 
 
-def test_worktree(repo):
-    file = repo / "file.txt"
-    file.write_text("TODO old\n")
-    git(repo, "add", ".")
-    initial = repos.status(repo)
-    assert initial["age"] is None and initial["todos"] == ["TODO old"]
-    git(repo, "commit", "-m", "first")
-    git(repo, "branch", "up")
-    git(repo, "branch", "--set-upstream-to=up")
-    file.write_text("change")
-    git(repo, "stash", "push")
-    git(repo, "commit", "--allow-empty", "-m", "second")
-    file.write_text("TODO old\n# FIXME new\n")
-    (repo / "new.txt").write_text("TODO new\n")
-    before = repos.status(repo, now=100)
-    assert before["branch"] == "main"
-    assert (before["ahead"], before["behind"]) == (1, 0)
-    assert before["dirty"] == 2 and before["stashes"] == 1
-    assert before["todos"] == ["# FIXME new", "TODO new"]
-    after = repos.status(repo, previous=before, now=100 + 2 * 86400)
-    assert "dirty for 2 days" in repos.changes([before], [after])[0]
-    assert not repos.changes([after], [after])
-    assert "2 dirty" in repos.status_text([after])
-    git(repo, "add", ".")
-    git(repo, "commit", "-m", "changes")
-    git(repo, "switch", "up")
-    git(repo, "branch", "--set-upstream-to=main")
-    assert repos.watch([repo])[0]["behind"] == 2
+@pytest.mark.parametrize("extra", [
+    '[filter "example"]\n clean = ignored', '[diff.driver]\n command = ignored',
+    '[credential "https://example.com"]\n helper = ignored', '[include]\n path = config2',
+    '[includeIf "gitdir:..."]\n path = config2', '[core]\n sSHCommand = ignored',
+    '[Core]\n PaGeR = ignored', '[core] pager = ignored',
+])
+def test_untrusted_config_never_spawns_git_or_gh(tmp_path, monkeypatch, extra):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git/config").write_text(extra)
+    (tmp_path / ".gitattributes").write_text("* filter=example")
+    run = Mock()
+    monkeypatch.setattr(repos, "_run", run)
+    assert repos.watch([tmp_path], github=True) == []
+    assert repos.status(tmp_path) is None
+    run.assert_not_called()
+
+
+def test_metadata_only(tmp_path, monkeypatch):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git/config").write_text("[core]\n bare = false")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setattr(shutil, "which", lambda _: "git.exe")
+    run = Mock(side_effect=[Mock(returncode=0, stdout="main\n"), Mock(returncode=0, stdout="80\n")])
+    monkeypatch.setattr(subprocess, "run", run)
+    row = repos.status(tmp_path, now=100)
+    assert row["branch"] == "main" and row["age"] == 20
+    for call in run.call_args_list:
+        env, args = call.kwargs["env"], call.args[0]
+        assert env["GIT_CONFIG_GLOBAL"] == "NUL" and env["GIT_CONFIG_NOSYSTEM"] == "1"
+        assert "GIT_CONFIG_COUNT" not in env
+        assert "core.fsmonitor=false" in args and "core.hooksPath=NUL" in args
+        assert {"symbolic-ref", "log"} & set(args)
+        assert not {"status", "diff"} & set(args)
 
 
 def test_github(repo, monkeypatch):
@@ -102,12 +98,12 @@ def test_github(repo, monkeypatch):
     assert "runs" not in repos.status(repo, github=True)
 
 
-def test_timeout(tmp_path, monkeypatch):
+def test_timeout(repo, monkeypatch):
     def timeout(*args, **kwargs):
         raise subprocess.TimeoutExpired("git", kwargs["timeout"])
 
     monkeypatch.setattr(subprocess, "run", timeout)
-    assert repos.watch([tmp_path]) == []
+    assert repos.watch([repo]) == []
 
 
 def test_no_gh_or_auth(repo, monkeypatch):
