@@ -9,7 +9,7 @@ excluded from screen capture.
 import ctypes
 from ctypes import wintypes
 
-_USER32 = ctypes.WinDLL("user32", use_last_error=True)
+_USER32 = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
 _USER32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
 _USER32.SetWindowDisplayAffinity.restype = wintypes.BOOL
 

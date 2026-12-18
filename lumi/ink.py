@@ -21,6 +21,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
 LIMIT = 8
+_USER32 = ctypes.WinDLL("user32", winmode=0x800)
 
 
 @dataclass(frozen=True)
@@ -186,7 +187,7 @@ class Ink(QWidget):
         try:
             style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
             style |= win32con.WS_EX_TRANSPARENT | win32con.WS_EX_LAYERED | win32con.WS_EX_NOACTIVATE
-            affinity = ctypes.windll.user32.SetWindowDisplayAffinity
+            affinity = _USER32.SetWindowDisplayAffinity
             handle = ctypes.c_void_p(hwnd)
             # Some Windows builds return ERROR_NOT_ENOUGH_MEMORY on a new
             # layered HWND. Prime affinity while hidden before restoring layering.

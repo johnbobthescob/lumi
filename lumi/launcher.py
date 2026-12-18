@@ -12,6 +12,7 @@ import re
 import subprocess as sp
 import threading
 import time
+from pathlib import Path
 
 from .pilot import PROTECTED
 
@@ -31,9 +32,13 @@ _failed_at = None
 FAIL_BACKOFF = 60  # seconds before retrying a failed PowerShell Get-StartApps read
 
 
+def _powershell():
+    return str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe")
+
+
 def _read():
     out = sp.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+        [_powershell(), "-NoProfile", "-NonInteractive", "-Command",
          "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress"],
         capture_output=True, timeout=20, creationflags=HIDDEN, check=False,
     )

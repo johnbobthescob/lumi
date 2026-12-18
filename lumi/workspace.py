@@ -178,7 +178,7 @@ def list_windows(rect):
                 return
             title = win.gui.GetWindowText(h).strip()
             cloaked = win.wt.DWORD()
-            win.ct.windll.dwmapi.DwmGetWindowAttribute(h, 14, win.ct.byref(cloaked), 4)
+            win.dwmapi.DwmGetWindowAttribute(h, 14, win.ct.byref(cloaked), 4)
             if not title or cloaked.value:
                 return
             if win.gui.GetClassName(h) in {"Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow"}:

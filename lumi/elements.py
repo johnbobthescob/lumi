@@ -145,7 +145,7 @@ def _eligible(hwnd):
 TOOLTIPS = {"tooltips_class32", "Xaml_WindowedPopupClass_Tooltip"}
 
 
-_USER32 = ctypes.WinDLL("user32", use_last_error=True)
+_USER32 = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
 _USER32.GetAncestor.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.UINT]
 _USER32.GetAncestor.restype = ctypes.wintypes.HWND
 

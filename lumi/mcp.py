@@ -239,7 +239,7 @@ def _pipe(index, mode):
     import ctypes
     import msvcrt
 
-    get_handle = ctypes.windll.kernel32.GetStdHandle
+    get_handle = ctypes.WinDLL("kernel32", winmode=0x800).GetStdHandle
     get_handle.restype = ctypes.c_void_p
     flags = os.O_BINARY | (os.O_WRONLY if mode == "wb" else os.O_RDONLY)
     return os.fdopen(msvcrt.open_osfhandle(get_handle(index), flags), mode)

@@ -22,7 +22,11 @@ from .plan import KEYS
 from .providers import check
 
 auto.Logger.SetLogFile("")
-user = ct.WinDLL("user32", use_last_error=True)
+_SYSTEM32 = 0x00000800  # LOAD_LIBRARY_SEARCH_SYSTEM32
+user = ct.WinDLL("user32", use_last_error=True, winmode=_SYSTEM32)
+kernel32 = ct.WinDLL("kernel32", winmode=_SYSTEM32)
+shell32 = ct.WinDLL("shell32", winmode=_SYSTEM32)
+dwmapi = ct.WinDLL("dwmapi", winmode=_SYSTEM32)
 user.GetAncestor.restype = wt.HWND
 user.PrintWindow.argtypes = [wt.HWND, wt.HDC, wt.UINT]
 TAG = 0x5A7D17E
@@ -57,14 +61,14 @@ def idle_seconds():
     info = _LastInput(ct.sizeof(_LastInput), 0)
     if not user.GetLastInputInfo(ct.byref(info)):
         return 0.0
-    return ((ct.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
+    return ((kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
 
 
 def do_not_disturb():
     """True while the user is presenting, locked, or has a fullscreen app in front."""
     state = ct.c_int(0)
     try:
-        if ct.windll.shell32.SHQueryUserNotificationState(ct.byref(state)) == 0 and state.value in (1, 4):
+        if shell32.SHQueryUserNotificationState(ct.byref(state)) == 0 and state.value in (1, 4):
             return True  # 1: locked or screen saver, 4: presentation mode
     except OSError:
         pass
@@ -90,7 +94,7 @@ def windows():
             title = gui.GetWindowText(h).strip()
             pid = win32process.GetWindowThreadProcessId(h)[1]
             cloaked = wt.DWORD()
-            ct.windll.dwmapi.DwmGetWindowAttribute(h, 14, ct.byref(cloaked), 4)
+            dwmapi.DwmGetWindowAttribute(h, 14, ct.byref(cloaked), 4)
             if (
                 title
                 and not cloaked.value
