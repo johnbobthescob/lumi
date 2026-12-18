@@ -3,11 +3,15 @@
 import argparse
 import getpass
 import hashlib
+import io
 import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import comtypes.client
@@ -18,7 +22,7 @@ from lumi.art import logo
 
 
 def cargo_env(repo_root, env=None):
-    """Return an env dict with --remap-path-prefix flags appended to RUSTFLAGS."""
+    """Return an env dict with --remap-path-prefix flags in CARGO_ENCODED_RUSTFLAGS."""
     merged = dict(os.environ if env is None else env)
     home = Path(merged.get("USERPROFILE") or Path.home()).resolve()
     cargo_home = Path(merged.get("CARGO_HOME") or (home / ".cargo")).resolve()
@@ -32,8 +36,10 @@ def cargo_env(repo_root, env=None):
         (root, "/src"),
     ]
     flags = [f"--remap-path-prefix={src}={dst}" for src, dst in prefixes]
-    existing = merged.get("RUSTFLAGS", "").strip()
-    merged["RUSTFLAGS"] = f"{existing} {' '.join(flags)}".strip()
+    encoded = merged.get("CARGO_ENCODED_RUSTFLAGS", "")
+    legacy = merged.pop("RUSTFLAGS", "")
+    existing = [f for f in encoded.split("\x1f") if f] if encoded else legacy.split()
+    merged["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join([*existing, *flags])
     return merged
 
 
@@ -48,15 +54,61 @@ def _byte_pattern(text, encoding):
     return re.compile(b"".join(parts))
 
 
-def scan_leaks(root, username=None, home=None):
-    """Return [(rel_path, [matches])] for files containing username or home path bytes."""
+def _scan_bytes(label, data, checks, offenders):
+    hits = [name for name, pat in checks if pat.search(data)]
+    if hits:
+        offenders.append((label, hits))
+
+
+def _scan_zip_stream(label, stream, checks, offenders):
+    try:
+        zf = zipfile.ZipFile(stream)
+    except zipfile.BadZipFile:
+        return
+    with zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            member_label = f"{label}!{info.filename}"
+            data = zf.read(info)
+            _scan_bytes(member_label, data, checks, offenders)
+            if info.filename.lower().endswith(".zip") or data[:4] == b"PK\x03\x04":
+                _scan_zip_stream(member_label, io.BytesIO(data), checks, offenders)
+
+
+def _scan_pyinstaller(label, path, checks, offenders):
+    from PyInstaller.archive import readers
+
+    try:
+        archive = readers.CArchiveReader(str(path))
+    except (readers.ArchiveReadError, readers.NotAnArchiveError, OSError, struct.error, ValueError):
+        return
+    for name, (_, _, _, _, typecode) in sorted(archive.toc.items()):
+        entry_label = f"{label}!{name}"
+        if typecode == readers.PKG_ITEM_PYZ:
+            pyz = archive.open_embedded_archive(name)
+            for mod in sorted(pyz.toc):
+                blob = pyz.extract(mod, raw=True)
+                if blob:
+                    _scan_bytes(f"{entry_label}/{mod}", blob, checks, offenders)
+        else:
+            blob = archive.extract(name)
+            _scan_bytes(entry_label, blob, checks, offenders)
+            if name.lower().endswith(".zip") or blob[:4] == b"PK\x03\x04":
+                _scan_zip_stream(entry_label, io.BytesIO(blob), checks, offenders)
+
+
+def scan_leaks(root, username=None, home=None, computer=None):
+    """Return [(rel_path, [matches])] for files containing builder identity or path bytes."""
     root = Path(root)
     if username is None:
         username = os.environ.get("USERNAME") or getpass.getuser()
     if home is None:
         home = os.environ.get("USERPROFILE") or str(Path.home())
+    if computer is None:
+        computer = os.environ.get("COMPUTERNAME") or socket.gethostname()
     raw_needles = []
-    for candidate in (username, home, home.replace("\\", "/") if home else ""):
+    for candidate in (username, home, home.replace("\\", "/") if home else "", computer):
         if candidate and candidate not in raw_needles:
             raw_needles.append(candidate)
     checks = [
@@ -64,14 +116,16 @@ def scan_leaks(root, username=None, home=None):
         for needle in raw_needles
         for enc in ("utf-8", "utf-16-le")
     ]
+    paths = [root] if root.is_file() else [p for p in sorted(root.rglob("*")) if p.is_file()]
     offenders = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
+    for path in paths:
+        label = path.name if root.is_file() else path.relative_to(root).as_posix()
         data = path.read_bytes()
-        hits = [label for label, pat in checks if pat.search(data)]
-        if hits:
-            offenders.append((path.relative_to(root).as_posix(), hits))
+        _scan_bytes(label, data, checks, offenders)
+        if path.suffix.lower() == ".zip" or data[:4] == b"PK\x03\x04":
+            _scan_zip_stream(label, io.BytesIO(data), checks, offenders)
+        if b"MEI\014\013\012\013\016" in data:
+            _scan_pyinstaller(label, path, checks, offenders)
     return offenders
 
 
@@ -79,7 +133,7 @@ def verify_clean_dist(root):
     offenders = scan_leaks(root)
     if offenders:
         details = "\n".join(f"  - {rel}: {', '.join(hits)}" for rel, hits in offenders)
-        raise SystemExit(f"Build scan failed: builder username or home path found in {root}:\n{details}")
+        raise SystemExit(f"Build scan failed: builder identity or path found in {root}:\n{details}")
     print(f"Build leak scan passed: {root}")
 
 
@@ -99,8 +153,11 @@ def release(dist):
     archive = Path(shutil.make_archive(str(dist / "Lumi-windows-x64"), "zip", dist, "Lumi"))
     subprocess.run([compiler, "/Qp", f"/DAppVersion={__version__}", f"/DDistDir={dist}",
                     "installer/lumi.iss"], check=True)
+    setup = dist / "LumiSetup.exe"
+    for artifact in (archive, setup):
+        verify_clean_dist(artifact)
     sums = []
-    for artifact in (archive, dist / "LumiSetup.exe"):
+    for artifact in (archive, setup):
         with artifact.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         sums.append(f"{digest}  {artifact.name}\n")
