@@ -1,6 +1,6 @@
 """Windfall's own browser, on its own profile, driven over the DevTools connection.
 
-The assistant works in this one browser window (on the screen it works on)
+The assistant works in a dedicated browser window (on the screen it works on)
 while you keep using your PC. Clicks, typing and scrolling go straight into
 the page through the browser's own input pipeline, so your mouse pointer and
 keyboard focus are never touched and the window doesn't need to be in front.
@@ -17,14 +17,16 @@ import itertools
 import json
 import os
 import subprocess
+import threading
 import time
-import urllib.parse
 import urllib.request
+from html import unescape
 from pathlib import Path
 
 from PIL import Image
 
 from .freefall.gate import downscale
+from .lanes import PRIMARY
 from .providers import check
 from .workspace import View, Window, visibly_different
 
@@ -153,9 +155,9 @@ class Browser:
         found = []
 
         def collect(h, _):
-            if win32gui.IsWindowVisible(h) and win32gui.GetClassName(h) == "Chrome_WidgetWin_1" and win32gui.GetWindowText(h):
-                if win32process.GetWindowThreadProcessId(h)[1] == self.pid:
-                    found.append(h)
+            if (win32gui.IsWindowVisible(h) and win32gui.GetClassName(h) == "Chrome_WidgetWin_1"
+                    and win32gui.GetWindowText(h) and win32process.GetWindowThreadProcessId(h)[1] == self.pid):
+                found.append(h)
 
         for _ in range(30):
             win32gui.EnumWindows(collect, None)
@@ -172,17 +174,10 @@ class Browser:
     def tabs(self):
         return [t for t in self.http("/json/list") if t.get("type") == "page"]
 
-    def current(self):
-        tabs = self.tabs()
-        return next((t for t in tabs if self.tab and t["id"] == self.tab["id"]), None)
-
-    def attach(self, tab=None):
-        """Connect to `tab` (default: the most recent one), opening a tab if there are none."""
+    def attach(self, tab):
+        """Only attach to an explicitly selected target."""
         from websockets.sync.client import connect
 
-        if tab is None:
-            tabs = self.tabs()
-            tab = tabs[0] if tabs else self.http("/json/new?about:blank", "PUT")
         if self.ws:
             self.ws.close()
         self.tab = tab
@@ -191,10 +186,21 @@ class Browser:
         self.call("Emulation.setFocusEmulationEnabled", enabled=True)
         self.call("Page.enable")
 
-    def new_tab(self, url="about:blank"):
-        tab = self.http("/json/new?" + urllib.parse.quote(url, safe=":/?&=%#"), "PUT")
-        self.http(f"/json/activate/{tab['id']}")
-        self.attach(tab)
+    def new_window(self):
+        # Use the browser endpoint. A new lane never connects to a sibling's page, even briefly.
+        from websockets.sync.client import connect
+
+        self.close()
+        url = self.http("/json/version")["webSocketDebuggerUrl"]
+        with connect(url, max_size=None, open_timeout=5, origin=None) as ws:
+            self.ws = ws
+            try:
+                return self.call("Target.createTarget", url="about:blank", newWindow=True, background=True)["targetId"]
+            finally:
+                self.ws = None
+
+    def new_tab(self):
+        return self.call("Target.createTarget", url="about:blank", background=True)["targetId"]
 
     def switch(self, tab):
         self.http(f"/json/activate/{tab['id']}")
@@ -207,8 +213,6 @@ class Browser:
         self.ws.close()
         self.ws = self.tab = None
         self.http(f"/json/close/{closing}")
-        time.sleep(0.15)
-        self.attach()
 
     def close(self):
         if self.ws:
@@ -286,22 +290,92 @@ KEY_CODES = {
 MODIFIER_BITS = {"alt": 1, "ctrl": 2, "win": 4, "shift": 8}
 
 
+class BrowserWindows:
+    """Keep ownership across follow-ups. Only initial discovery and browser startup are shared."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.process = Browser()
+        self.owners = None
+        self.selected = {}
+
+    def connect(self, browser, rect):
+        with self.lock:
+            host = browser or self.process
+            launched = host.start(rect)
+            if launched or self.owners is None:
+                # Take this snapshot before either worker can create another window.
+                self.owners = {t["id"]: PRIMARY for t in host.tabs()}
+                self.selected.clear()
+            if browser is None:
+                # Separate page sockets and request sequences on the same process.
+                browser = Browser()
+                browser.port, browser.pid = host.port, host.pid
+            return browser
+
+    def claim(self, target, lane):
+        if not target or self.owners.setdefault(target, lane) != lane:
+            raise RuntimeError("That tab isn't in this window.")
+
+
 class BrowserDesk:
     """The pilot's desk, backed by Windfall's browser instead of the whole screen."""
 
-    def __init__(self, rect=None, browser=None, limit=1440, pointer=None):
+    def __init__(self, rect=None, browser=None, limit=1440, pointer=None, *, windows=None, lane=PRIMARY):
+        self.windows = windows or BrowserWindows()
+        self.lane = lane
         self.rect = rect
         self.pointer = pointer  # shows the assistant's own cursor: pointer(x, y, kind) in physical pixels
         self.last = None  # where its cursor is, in page pixels
-        self.browser = browser or Browser()
+        self.browser = browser
         self.limit = limit
-        self.password = False  # the last clicked element is a password field
-        self.latest = None
+        self.password_tabs = set()  # preserve the refusal when switching away and back
 
     def __enter__(self):
-        self.browser.start(self.rect)
-        self.browser.attach()
+        self.browser = self.windows.connect(self.browser, self.rect)
+        try:
+            self.resume()
+        except Exception:
+            self.browser.close()
+            raise
         return self
+
+    def tabs(self):
+        tabs = self.browser.tabs()
+        # A link may open a child page. Never infer ownership from list order.
+        owners = self.windows.owners
+        for tab in tabs:
+            if owners.get(tab.get("openerId")) == self.lane:
+                owners.setdefault(tab["id"], self.lane)
+        return [t for t in tabs if owners.get(t["id"]) == self.lane]
+
+    def select(self, tab, switch=False):
+        if self.windows.owners.get(tab["id"]) != self.lane:
+            raise RuntimeError("That tab isn't in this window.")
+        if switch:
+            self.browser.switch(tab)
+        else:
+            self.browser.attach(tab)
+        self.target = self.windows.selected[self.lane] = tab["id"]
+
+    def resume(self):
+        owned = self.tabs()
+        if owned:
+            last = self.windows.selected.get(self.lane)
+            self.select(next((t for t in owned if t["id"] == last), owned[0]))
+        else:
+            self.open_target(self.browser.new_window())
+
+    def open_target(self, target):
+        # /json/list may lag behind createTarget. Never substitute another tab.
+        self.windows.claim(target, self.lane)
+        for _ in range(20):
+            tab = next((t for t in self.tabs() if t["id"] == target), None)
+            if tab:
+                self.select(tab)
+                return
+            time.sleep(0.05)
+        raise RuntimeError("The new browser tab didn't appear.")
 
     def __exit__(self, *exc):
         self.browser.close()
@@ -318,13 +392,16 @@ class BrowserDesk:
         try:
             image = self.frame()
         except RuntimeError:
-            # A slow or crashed tab: reconnect to the one in front and try once more.
+            # A slow or crashed tab: reconnect within this lane and try once more.
             stop.wait(0.3)
             check(stop)
-            self.browser.attach(self.browser.current())
+            self.resume()
             image = self.frame()
-        tabs = self.browser.tabs()
-        here = self.browser.current() or (tabs[0] if tabs else {})
+        tabs = self.tabs()
+        here = next((t for t in tabs if t["id"] == self.target), None)
+        if not here:
+            raise RuntimeError("That browser tab was closed.")
+        self.page_title = unescape(here.get("title") or "")
         width, height = self.viewport = self.browser.viewport()
         windows = {i: Window(0, 0, (t.get("title") or t.get("url", ""))[:90]) for i, t in enumerate(tabs[:24], 1)}
         self.tab_list = tabs[:24]
@@ -343,11 +420,14 @@ class BrowserDesk:
             if act.number > len(self.tab_list):
                 raise RuntimeError(f"There's no tab {act.number}. Look again.")
             return self.tab_list[act.number - 1].get("title", "")
-        if act.verb == "type" and self.password:
+        if act.verb == "type" and self.target in self.password_tabs:
             raise RuntimeError("That's a password field. The user must type it themselves.")
         if act.point:
             tag, attrs, text = self.browser.node_at(*view.position(act.point))
-            self.password = tag == "input" and attrs.get("type", "").casefold() == "password"
+            if tag == "input" and attrs.get("type", "").casefold() == "password":
+                self.password_tabs.add(self.target)
+            else:
+                self.password_tabs.discard(self.target)
             label = attrs.get("aria-label") or attrs.get("title") or attrs.get("value") or attrs.get("alt") or text
             return " ".join(label.split())[:120]
         return "Address bar" if act.verb == "go" else ""
@@ -356,12 +436,12 @@ class BrowserDesk:
         check(stop)
         b = self.browser
         if act.verb == "switch":
-            b.switch(self.tab_list[act.number - 1])
+            self.select(self.tab_list[act.number - 1], switch=True)
             return "now on that tab"
         if act.verb == "go":
             url = act.text if "://" in act.text else "https://" + act.text
             b.call("Page.navigate", url=url)
-            self.password = False
+            self.password_tabs.discard(self.target)
             return ""
         if act.verb == "type":
             b.call("Input.insertText", text=act.text)
@@ -422,20 +502,22 @@ class BrowserDesk:
                 found.append(h)
 
         win32gui.EnumWindows(top, None)
-        for window in found:
+        # The PID is shared. Only draw on a window displaying this target.
+        matches = [h for h in found if self.page_title and win32gui.GetWindowText(h).startswith(self.page_title)]
+
+        def page_area(window):
             pages = []
 
             def child(h, _):
                 if win32gui.GetClassName(h) == "Chrome_RenderWidgetHostHWND" and win32gui.IsWindowVisible(h):
                     pages.append(win32gui.GetWindowRect(h))
 
-            try:
-                win32gui.EnumChildWindows(window, child, None)
-            except win32gui.error:
-                continue
-            if pages:
-                return max(pages, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
-        return None
+            win32gui.EnumChildWindows(window, child, None)
+            return max(pages, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]), default=None)
+
+        # Identical titles are safe only if the visible page rectangles agree.
+        areas = {page_area(window) for window in matches}
+        return areas.pop() if len(areas) == 1 else None
 
     def show_pointer(self, x, y, verb):
         if not self.pointer:
@@ -455,9 +537,18 @@ class BrowserDesk:
         parts = combo.split("+")
         *mods, last = parts
         if combo == "ctrl+t":
-            b.new_tab()
+            target = b.new_tab()
+            if target:
+                self.open_target(target)
         elif combo == "ctrl+w":
+            # Keep a blank replacement so closing the last tab can't exit Brave.
+            replacement = b.new_tab() if len(self.tabs()) == 1 else None
             b.close_tab()
+            self.windows.owners[self.target] = None  # /json/list can lag behind a close
+            if replacement:
+                self.open_target(replacement)
+            else:
+                self.resume()
         elif combo in ("alt+left", "alt+right"):
             history = b.call("Page.getNavigationHistory")
             index = history["currentIndex"] + (-1 if combo == "alt+left" else 1)

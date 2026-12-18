@@ -25,10 +25,12 @@ from . import launcher, talk, update
 from .apps import APPS
 from .apps import launch as open_app
 from .art import INK, MINT, Sky, icon, logo
+from .browser import BrowserWindows
 from .catalog import models
 from .drive import Drive
 from .ghost import Ghost, GhostBridge
 from .ink import Ink, InkBridge
+from .lanes import COLORS, Lanes
 from .listen import warm as warm_speech
 from .live import Live
 from .overlay import Border, Pill, preferences
@@ -87,8 +89,12 @@ class Window(Drive, Live, QWidget):
             if self.settings.value("voice") == WISPR:
                 self.settings.setValue("voice", FLOW)
             self.settings.setValue("handsfreeVersion", 1)
-        self.driving = None
+        self.lanes = Lanes()
+        self.browser_windows = BrowserWindows()
+        self.chats = {}
+        self.previous = {}
         self.review_dialog = None
+        self.reviews = []
         self.pill_style = None
         self.steering = None
         self.next_voice = None
@@ -112,7 +118,6 @@ class Window(Drive, Live, QWidget):
         self.catalog = []
         self.loading_models = True
         self.closing = False
-        self.chat = None
         self.model_list.connect(self.set_catalog)
         self.practice_hwnd = None
         self.mode = GUIDE
@@ -130,8 +135,8 @@ class Window(Drive, Live, QWidget):
         self.border = Border()
         self.ink = Ink()
         self.ink_bridge = InkBridge(self.ink)
-        self.ghost = Ghost()
-        self.ghost_bridge = GhostBridge(self.ghost)
+        self.ghosts = {name: Ghost() for name in COLORS}
+        self.pointers = {name: GhostBridge(ghost, COLORS[name]) for name, ghost in self.ghosts.items()}
         self.voice_state.connect(self.dictated)
         self.buffered.connect(self.buffer_ready)
         self.acted.connect(self.after_input)
@@ -165,9 +170,8 @@ class Window(Drive, Live, QWidget):
             lambda why: self.to_launcher() if why == QSystemTrayIcon.Trigger else None
         )
         self.tray.show()
-        if not self.register(self.settings.value("shortcut", "Shift + Caps Lock")):
-            if not self.register("Ctrl + Alt + K"):
-                self.foot.setText("Shortcut unavailable")
+        if not self.register(self.settings.value("shortcut", "Shift + Caps Lock")) and not self.register("Ctrl + Alt + K"):
+            self.foot.setText("Shortcut unavailable")
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(80)
@@ -403,7 +407,7 @@ class Window(Drive, Live, QWidget):
             launcher.warm()
             try:
                 rows = models()
-            except Exception:
+            except Exception:  # noqa: BLE001 - let startup continue without the catalog
                 rows = []
             if not self.closing:
                 self.model_list.emit(rows)
@@ -440,9 +444,10 @@ class Window(Drive, Live, QWidget):
         self.show_client()
 
     def end_chat(self):
-        if self.chat:
-            self.chat.close()
-            self.chat = None
+        for chat in self.chats.values():
+            chat.close()
+        self.chats.clear()
+        self.previous.clear()
 
     def show_client(self):
         self.update_scope()
@@ -882,7 +887,7 @@ class Window(Drive, Live, QWidget):
                 self.target.hwnd, self.target.pid, win.gui.GetWindowText(self.target.hwnd).strip()
             )
             self.update_scope()
-        except Exception:
+        except Exception:  # noqa: BLE001 - a stale target must be discarded
             self.set_target(None)
             self.end_with_message("That window is no longer available. Select another window.")
             return
@@ -947,12 +952,15 @@ class Window(Drive, Live, QWidget):
             self.complete(stop, None, e)
             return
 
+        self.run_worker(fn, stop)
+
+    def run_worker(self, fn, stop):
         def task():
             try:
                 with win.auto.UIAutomationInitializerInThread():
                     result = fn()
                 self.finished.emit(stop, result, None)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - forward worker errors to the GUI thread
                 self.finished.emit(stop, None, exc)
 
         threading.Thread(target=task, daemon=True).start()
@@ -964,8 +972,7 @@ class Window(Drive, Live, QWidget):
         if self.work:
             if self.work.is_set():
                 if self.driving:
-                    if self.next_voice is None:
-                        self.dismiss()
+                    self.dismiss()
                     return
                 self.back()
                 self.notice.setText("Stopped. Review the target before continuing.")
@@ -975,14 +982,16 @@ class Window(Drive, Live, QWidget):
             self.back()
 
     def complete(self, stop, result, error):
+        if self.driving:
+            lane = self.lanes.find(stop)
+            if lane:
+                self.finish_drive(lane, result, error)
+            return
         if stop is not self.work:
             return
         self.work = None
         self.interrupt.clear()
         self.clock.setText(f"{time.monotonic() - self.began:.1f} s")
-        if self.driving:
-            self.finish_drive(result, error)
-            return
         if not self.live and not isinstance(result, win.Target):
             self.reveal()
         if stop.is_set() or isinstance(error, Stopped):
@@ -1122,7 +1131,8 @@ class Window(Drive, Live, QWidget):
     def halt(self):
         self.stop_steering()
         self.next_voice = None
-        self.driving = None
+        self.lanes.set()
+        self.lanes.active.clear()
         self.release_hud()
         self.consent.clear()
         self.pause_voice()
