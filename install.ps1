@@ -5,19 +5,27 @@ param([switch]$Uninstall, [switch]$RemoveData, [string]$ZipPath, [switch]$NoLaun
     # These two blocks also form the standalone uninstaller, so it works offline.
     $common = {
         $ErrorActionPreference = 'Stop'
+        foreach ($v in 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'SystemRoot') {
+            $val = [Environment]::GetEnvironmentVariable($v)
+            if ([string]::IsNullOrWhiteSpace($val) -or $val -notmatch '^[A-Za-z]:\\') {
+                throw "Environment variable $v must be an absolute path."
+            }
+        }
+        function Assert-NotLink($path) {
+            if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Refusing to use linked path: $path"
+            }
+        }
         $dir = Join-Path $env:LOCALAPPDATA 'Programs\Lumi'
+        Assert-NotLink (Split-Path $dir)
+        Assert-NotLink $dir
         $exe = Join-Path $dir 'Lumi.exe'
         $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Lumi'
         $links = 'Programs', 'DesktopDirectory' | ForEach-Object {
             Join-Path ([Environment]::GetFolderPath($_)) 'Lumi.lnk'
         }
-        if (Test-Path -LiteralPath $dir) {
-            if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                throw 'The Lumi install folder is a link. Please check it before continuing.'
-            }
-            if (!(Test-Path -LiteralPath "$dir\uninstall.ps1")) {
-                throw "Please uninstall the existing copy at $dir first."
-            }
+        if ((Test-Path -LiteralPath $dir) -and !(Test-Path -LiteralPath "$dir\uninstall.ps1")) {
+            throw "Please uninstall the existing copy at $dir first."
         }
         function Stop-Lumi {
             Get-Process -Name Lumi -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } |
@@ -28,10 +36,20 @@ param([switch]$Uninstall, [switch]$RemoveData, [string]$ZipPath, [switch]$NoLaun
     }
     $remove = {
         Stop-Lumi
+        Set-Location -LiteralPath $env:TEMP
+        [Environment]::CurrentDirectory = $env:TEMP
         $targets = @($dir, $key) + $links
-        if ($RemoveData) { $targets += @("$env:APPDATA\Lumi", "$env:LOCALAPPDATA\Lumi") }
+        if ($RemoveData) {
+            $data = @((Join-Path $env:APPDATA 'Lumi'), (Join-Path $env:LOCALAPPDATA 'Lumi'))
+            foreach ($d in $data) { Assert-NotLink $d }
+            $targets += $data
+        }
         foreach ($item in $targets) {
             if (Test-Path -LiteralPath $item) { Remove-Item -LiteralPath $item -Recurse -Force }
+        }
+        $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        if (Test-Path -LiteralPath $run) {
+            Remove-ItemProperty -LiteralPath $run -Name 'Lumi' -ErrorAction SilentlyContinue
         }
         Write-Host 'Lumi uninstalled.'
     }
@@ -43,13 +61,15 @@ param([switch]$Uninstall, [switch]$RemoveData, [string]$ZipPath, [switch]$NoLaun
     New-Item -ItemType Directory -Path $temp -Force | Out-Null
     try {
         if (!$ZipPath) {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $tls = [Net.SecurityProtocolType]::Tls12
+            if ([Enum]::GetNames([Net.SecurityProtocolType]) -contains 'Tls13') {
+                $tls = $tls -bor [Net.SecurityProtocolType]::Tls13
+            }
+            [Net.ServicePointManager]::SecurityProtocol = $tls
             Write-Host 'Downloading the latest Lumi release...'
-            $release = Invoke-RestMethod 'https://api.github.com/repos/johnbobthescob/lumi/releases/latest'
+            $base = 'https://github.com/johnbobthescob/lumi/releases/latest/download'
             foreach ($name in 'Lumi-windows-x64.zip', 'SHA256SUMS.txt') {
-                $asset = $release.assets | Where-Object { $_.name -eq $name }
-                if (!$asset) { throw "Release is missing $name." }
-                Invoke-WebRequest $asset.browser_download_url -UseBasicParsing -OutFile "$temp\$name"
+                Invoke-WebRequest "$base/$name" -UseBasicParsing -OutFile "$temp\$name"
             }
             $ZipPath = "$temp\Lumi-windows-x64.zip"
         }
@@ -60,8 +80,8 @@ param([switch]$Uninstall, [switch]$RemoveData, [string]$ZipPath, [switch]$NoLaun
         Write-Host 'Checksum verified. Installing Lumi...'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, $temp)
-        $version = Get-Content -LiteralPath "$temp\Lumi\VERSION" -Raw
-        if (!(Test-Path -LiteralPath "$temp\Lumi\Lumi.exe")) { throw 'Incomplete Lumi package.' }
+        $version = (Get-Content -LiteralPath "$temp\Lumi\VERSION" -Raw).Trim()
+        if (!$version -or !(Test-Path -LiteralPath "$temp\Lumi\Lumi.exe")) { throw 'Incomplete Lumi package.' }
         @('param([switch]$RemoveData)', $common.ToString(), $remove.ToString()) |
             Set-Content -LiteralPath "$temp\Lumi\uninstall.ps1" -Encoding UTF8
 
@@ -76,10 +96,11 @@ param([switch]$Uninstall, [switch]$RemoveData, [string]$ZipPath, [switch]$NoLaun
             $shortcut.Save()
         }
         New-Item -Path $key -Force | Out-Null
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $properties = @{
             DisplayName = 'Lumi'; DisplayVersion = $version; Publisher = 'Lumi contributors'
             DisplayIcon = $exe; InstallLocation = $dir
-            UninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ""$dir\uninstall.ps1"""
+            UninstallString = """$ps"" -NoProfile -ExecutionPolicy Bypass -File ""$dir\uninstall.ps1"""
         }
         foreach ($name in $properties.Keys) { Set-ItemProperty -LiteralPath $key -Name $name -Value $properties[$name] }
         Write-Host "Lumi $version is ready."

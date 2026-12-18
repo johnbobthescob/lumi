@@ -21,11 +21,11 @@ import datetime as dt
 import json
 import os
 import re
-import tempfile
 import threading
 from pathlib import Path
 
 from .log import redact
+from .private import atomic_write, check_path
 
 _lock = threading.RLock()
 
@@ -74,14 +74,8 @@ def _today():
 
 
 def _write(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".tmp") as f:
-        tmp = Path(f.name)
-    try:
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    check_path(path)
+    atomic_write(path, text.encode("utf-8"), private=True)
 
 
 def read_me():
@@ -106,6 +100,8 @@ def note(request, reply, lane="", when=None):
     line = f"- {when:%H:%M}{who} {request} → {reply}\n"
     path = _days() / f"{when:%Y-%m-%d}.md"
     try:
+        check_path(path.parent)
+        check_path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
             f.write(line)

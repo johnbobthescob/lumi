@@ -50,9 +50,9 @@ Changeable in **Settings → Trust mode** (Lumi cannot change its own trust mode
 - **`Standard` (default):**
   - Blocks terminals, PowerShell, `cmd.exe`, Registry Editor, Task Manager, credential prompts, and password managers.
   - Never types into password fields.
-  - Pauses with a 4-second countdown on soft-risk actions (sending messages, posting, signing out, general deletes) and waits indefinitely for an explicit OK on payments/purchases and permanent-delete shortcuts (`Shift+Delete`, `Ctrl+Shift+Delete`).
+  - Waits for your explicit approval on risky actions (sending messages, posting, signing out, general deletes, payments/purchases, and permanent-delete shortcuts like `Shift+Delete` or `Ctrl+Shift+Delete`).
 - **`Full` (opt-in personal mode):**
-  - Skips soft countdown prompts and unlocks terminals/system tools on your own machine.
+  - Skips soft-risk approval prompts and unlocks terminals/system tools on your own machine.
   - Payments, purchases, and permanent-delete shortcuts **still** wait for an explicit OK.
 
 ## Optional Rust accelerators

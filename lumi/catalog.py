@@ -5,7 +5,7 @@ import subprocess as sp
 import tempfile
 from threading import Timer
 
-from .providers import CODEX, HIDDEN, executable
+from .providers import CODEX, HIDDEN, codex_restrictions, executable
 
 # Models whose Fast tier Codex lists without an "increased usage" warning.
 FAST_FREE = set()
@@ -15,7 +15,7 @@ def models():
     with (
         tempfile.TemporaryDirectory(prefix="lumi-catalog-") as cwd,
         sp.Popen(
-            [executable(CODEX), "app-server", "--stdio"],
+            [executable(CODEX), "app-server", "--stdio", *codex_restrictions()],
             cwd=cwd,
             creationflags=HIDDEN,
             stdin=sp.PIPE,

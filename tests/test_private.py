@@ -9,7 +9,7 @@ import win32api
 import win32con
 import win32security as security
 
-from lumi import agents, api, notes, private
+from lumi import agents, api, memory, notes, private
 
 
 def descriptor(path):
@@ -103,4 +103,13 @@ def test_reject_junction_before_writing(tmp_path):
         agents._edit(link / "config.toml", b"", b"test", True)
     with pytest.raises(OSError, match="linked"):
         notes.write("test", link / "notes.txt")
+    with pytest.raises(OSError, match="linked"):
+        memory._write(link / "me.md", "test")
     assert not list(folder.iterdir())
+
+
+def test_memory_write_is_private(tmp_path):
+    target = tmp_path / "memory" / "me.md"
+    memory._write(target, "# About me\n")
+    assert_private(target)
+    assert target.read_text(encoding="utf-8") == "# About me\n"
