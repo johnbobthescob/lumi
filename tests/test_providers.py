@@ -41,7 +41,7 @@ def test_npm_install_after_start(tmp_path, monkeypatch):
 
 
 def test_read_only_codex_clients_disable_external_tools(monkeypatch):
-    from lumi import codex
+    from lumi import catalog, codex
 
     calls = []
 
@@ -49,15 +49,39 @@ def test_read_only_codex_clients_disable_external_tools(monkeypatch):
         calls.append(args)
         (Path(folder) / "answer.txt").write_text("ok")
 
+    class FakeCatalogProc:
+        def __init__(self, args):
+            calls.append(args)
+            self.stdin = Mock()
+            self.stdout = iter([
+                b'{"id": 1, "result": {}}\n',
+                b'{"id": 2, "result": {"data": [{"model": "gpt-5", "displayName": "GPT-5"}]}}\n',
+            ])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
     monkeypatch.setattr(p, "executable", lambda _: "fake")
     monkeypatch.setattr(codex, "executable", lambda _: "fake")
+    monkeypatch.setattr(catalog, "executable", lambda _: "fake")
     monkeypatch.setattr(p, "communicate", answer)
     monkeypatch.setattr(codex.sp, "Popen", lambda args, **kw: calls.append(args) or Mock(stdout=[]))
+    monkeypatch.setattr(catalog.sp, "Popen", lambda args, **kw: FakeCatalogProc(args))
     assert p.ask(p.CODEX, "hello", None, Event()) == "ok"
     server = codex.Server()
     server.launch()
     server.folder.cleanup()
-    assert len(calls) == 2
+    assert catalog.models() == [("gpt-5", "GPT-5", [], False)]
+    assert len(calls) == 3
     for args in calls:
         disabled = {b for a, b in pairwise(args) if a == "--disable"}
         assert {"multi_agent", "multi_agent_v2", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
