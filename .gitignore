@@ -21,3 +21,12 @@ research/
 launch/
 personal/
 !docs/*.png
+SOUL.md
+USER.md
+!docs/SOUL.example.md
+api*.json
+api-header.txt
+*.db
+*.sqlite
+*.sqlite3
+memory/
