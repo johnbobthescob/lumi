@@ -101,7 +101,7 @@ class Live:
         return self.screen()
 
     def activate(self, shortcut=False):
-        if self.dictation.busy or QApplication.activeModalWidget():
+        if QApplication.activeModalWidget():
             return
         talk.hush()
         if self.live or self.session or self.work:

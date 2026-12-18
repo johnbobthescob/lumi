@@ -12,7 +12,7 @@ from . import memory, screens, talk
 from .browser import BrowserDesk
 from .catalog import FAST_FREE
 from .codex import Conversation
-from .config import ALONGSIDE, BROWSER_MODE, SCREEN_MODE
+from .config import ALONGSIDE, BROWSER_MODE, FULL_TRUST, SCREEN_MODE, STANDARD_TRUST
 from .lanes import PRIMARY, Lanes, is_stop, route
 from .listen import ready as speech_ready
 from .listen import warm as warm_speech
@@ -116,8 +116,6 @@ class Drive:
         try:
             if key == "shortcut" and not self.register(value):
                 raise RuntimeError("That shortcut is taken by another app. Try a different one.")
-            if key == "dictation":
-                self.extra_setting(key, value)
             self.settings.setValue(key, value)
             later = False
             if key == "pause":
@@ -134,7 +132,7 @@ class Drive:
                     talk.hush()
             elif key in ("screen", "workspace"):
                 later = True
-            elif key in ("activity", "quick", "builder") and hasattr(self, "extra_setting"):
+            elif key == "builder" and hasattr(self, "extra_setting"):
                 self.extra_setting(key, value)
             if key in ("color", "style", "opacity") and self.driving is not None:
                 self.border.apply(self.pill.active_screen, self.settings)
@@ -189,7 +187,10 @@ class Drive:
     def start_lane(self, name, text, audio=None, moved=False):
         first = self.work is None
         browser = self.lanes.browser  # a setting change can't give a running lane the real mouse
-        task = Task(text, self.client, self.model_id(), audio=audio, instant=not browser)
+        task = Task(
+            text, self.client, self.model_id(), audio=audio, instant=not browser,
+            full_trust=self.settings.value("trust", STANDARD_TRUST) == FULL_TRUST,
+        )
         if hasattr(self, "services_for_task"):
             task.services = self.services_for_task(task, name)
             task.knowledge = self.knowledge_for

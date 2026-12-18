@@ -78,7 +78,7 @@ def act_on(desk, body):
 
 def test_the_model_sees_the_page_and_its_tabs(desk):
     view = desk.observe(threading.Event())
-    assert view.image.size == (1440, 675) and view.rect == (0, 0, 1280, 600)
+    assert view.image.size == (1088, 510) and view.rect == (0, 0, 1280, 600)
     assert view.title.startswith("Windfall's browser • Home / X")
     assert {i: w.title for i, w in view.windows.items()} == {1: "Home / X", 2: "Docs"}
     assert NOTE in context(view, "scroll my feed", [], True)
@@ -86,13 +86,13 @@ def test_the_model_sees_the_page_and_its_tabs(desk):
 
 
 def test_clicks_land_in_page_pixels_and_name_the_target(desk):
-    assert act_on(desk, {"do": "click", "x": 720, "y": 337}) == "Post"
-    assert ("mousePressed", 640, 299, "left", 1) in desk.browser.calls
+    assert act_on(desk, {"do": "click", "x": 544, "y": 255}) == "Post"
+    assert ("mousePressed", 640, 300, "left", 1) in desk.browser.calls
 
 
 def test_scrolling_and_typing_go_straight_into_the_page(desk):
     act_on(desk, {"do": "scroll", "x": 10, "y": 10, "amount": -5})
-    assert ("mouseWheel", 8, 8, "none", 0) in desk.browser.calls
+    assert ("mouseWheel", 11, 11, "none", 0) in desk.browser.calls
     act_on(desk, {"do": "type", "text": "rust gui crates"})
     assert ("Input.insertText", {"text": "rust gui crates"}) in desk.browser.calls
 

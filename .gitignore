@@ -19,4 +19,5 @@ windfall/bin/
 dist-*/
 research/
 launch/
+personal/
 !docs/*.png

@@ -204,7 +204,7 @@ def capture_window(hwnd, size, max_edge, fallback):
     return gate.downscale(fallback(hwnd, *size), max_edge)
 
 
-def grab(rect, main, max_edge=1440):
+def grab(rect, main, max_edge=1088):
     """The display rectangle (physical pixels, negative origins allowed), downscaled."""
     x, y, right, bottom = rect
     size = (right - x, bottom - y)

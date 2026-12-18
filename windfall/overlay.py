@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
 
 from . import heartbeat, memory, notes, screens, talk
 from .art import INK, badge, icon
-from .config import WORKSPACES
+from .config import TRUST_MODES, WORKSPACES
 from .lanes import COLORS
 from .listen import warm as warm_speech
 from .talk import CHOICES as SPEAK_CHOICES
@@ -673,8 +673,13 @@ def preferences(w):
     choice("Work on", "screen", screens.CHOICES)
     choice("Work in", "workspace", WORKSPACES)
     fields["workspace"].setToolTip(
-        "Its own browser: Windfall opens a separate Brave (its own profile, log it into what it may use) "
+        "Its own browser: Lumi opens a separate Brave (its own profile, log it into what it may use) "
         "and works only there, without your mouse or keyboard. Whole screen: it uses your apps directly."
+    )
+    choice("Trust mode", "trust", TRUST_MODES)
+    fields["trust"].setToolTip(
+        "Standard: asks before sending, deleting or using terminals (safe default). "
+        "Full: personal Jarvis mode — skips soft countdown prompts and unlocks terminals."
     )
 
     def place(text):
@@ -796,7 +801,7 @@ def edit_memory(parent, settings):
     line.addStretch()
     often = QComboBox()
     often.addItems(list(heartbeat.CHOICES))
-    often.setCurrentText(settings.value("checkins", heartbeat.HOURLY))
+    often.setCurrentText(settings.value("checkins", heartbeat.SCHEDULED))
     often.setToolTip(
         "How often Windfall glances at which app you're in and speaks up if something's worth a word. "
         "It stays quiet when you're away, fullscreen, presenting or in a meeting. Scheduled check-ins always run."

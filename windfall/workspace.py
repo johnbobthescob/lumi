@@ -236,7 +236,7 @@ class Desktop:
         image = ImageGrab.grab(bbox=self.rect, all_screens=not self.main)
         if image.size != (self.rect[2] - self.rect[0], self.rect[3] - self.rect[1]):
             raise RuntimeError("The display changed size. Start a new session.")
-        return downscale(image, 1440)
+        return downscale(image, 1088)
 
     def sample(self):
         with self.lock:

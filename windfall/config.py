@@ -21,6 +21,9 @@ COLOURS = {
 SCREEN_MODE = "Whole screen"
 BROWSER_MODE = "Its own browser"
 WORKSPACES = (SCREEN_MODE, BROWSER_MODE)
+STANDARD_TRUST = "Standard"
+FULL_TRUST = "Full"
+TRUST_MODES = (STANDARD_TRUST, FULL_TRUST)
 # "Play 2048 while I work": the user wants it on its own side, not their screen.
 ALONGSIDE = re.compile(
     r"\bwhile (?:i|i'm|im|i am) (?:work|do|use|am|'m|\w+ing)\b|\bin the background\b|\balongside me\b"
@@ -91,9 +94,6 @@ SETTINGS = {
     "delivery": (("after speaking", "send", "sending"), _pick({"Auto-send": {"auto", "automatic", "auto send"}, "Review first": {"review", "check first", "confirm"}}), "whether requests send by themselves"),
     "checkins": (("check ins", "check-ins", "checkin", "proactive", "heartbeat", "nudges"), _pick({heartbeat.HOURLY: {"hourly", "every hour", "on", "normal", "more", "more often"}, heartbeat.TWO_HOURS: {"two hours", "2 hours", "less", "less often", "fewer"}, heartbeat.SCHEDULED: {"scheduled", "only scheduled", "reminders only", "scheduled only"}, heartbeat.OFF: {"off", "never", "stop", "none", "no"}}), "how often Windfall checks in on its own"),
     "shortcut": (("hotkey", "activation", "activate"), _pick({name: set() for name in SHORTCUT_NAMES}), "the activation shortcut"),
-    "activity": (("activity memory", "timeline", "activity", "remember what i do"), _pick({"On": {"on", "yes", "resume", "start"}, "Off": {"off", "no", "pause", "stop"}}), "the local activity memory (timeline)"),
-    "dictation": (("free dictation", "dictation shortcut"), _pick({"On": {"yes", "enable"}, "Off": {"no", "disable"}}), "on-device dictation with Ctrl+Win+H"),
-    "quick": (("quick actions", "double tap", "right control"), _pick({"On": {"on", "yes"}, "Off": {"off", "no"}}), "quick actions on a Right Ctrl double tap"),
     "agentalerts": (("agent alerts", "coding agent alerts", "agent notifications"), _pick({"On": {"on", "yes"}, "Off": {"off", "no", "mute", "quiet"}}), "speaking when a coding agent finishes or is blocked, or CI finishes"),
 }
 
@@ -117,8 +117,6 @@ def protocol_line():
         "pause quick|normal|relaxed, speed auto|standard|fast, delivery auto-send|review, "
         "checkins hourly|every 2 hours|scheduled only|off (how often you check in on your own), "
         "shortcut Shift + Caps Lock|Ctrl + Alt + K|Ctrl + Shift + Space|Alt + Space, "
-        "activity on|off (local activity memory), quick on|off (Right Ctrl double-tap quick actions), "
-        "dictation on|off (Ctrl+Win+H to dictate in the focused text field), "
         "builder auto|codex|claude|off (coding handoffs, auto prefers Codex), "
         "agentalerts on|off (speak when a coding agent is done or blocked, or CI/PR checks finish). It applies at once."
     )

@@ -18,7 +18,7 @@ import win32process
 from . import launcher
 from .apps import process_path
 
-LEAD = re.compile(r"^(?:(?:hey|ok|okay) )?(?:windfall[, ]+)?(?:(?:can|could|would) you )?(?:please )?(?:just )?")
+LEAD = re.compile(r"^(?:(?:hey|ok|okay) )?(?:(?:lumi|windfall)[, ]+)?(?:(?:can|could|would) you )?(?:please )?(?:just )?")
 TRAIL = re.compile(r"(?:,? (?:for me|please|now|thanks|thank you))+$")
 
 BROWSERS = {

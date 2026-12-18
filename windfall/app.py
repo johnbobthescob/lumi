@@ -75,14 +75,13 @@ class Window(Drive, Live, Extras, QWidget):
     def __init__(self):
         super().__init__(None, Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setWindowTitle("Windfall")
+        self.setWindowTitle("Lumi")
         self.setFixedSize(492, 568)
         self.settings = QSettings("Windfall", "Windows")
         migrate_settings(self.settings)
         if not self.settings.contains("voice"):
-            # Fresh installs: Wispr Flow when it's installed (far more accurate), else on-device.
-            flow = os.path.join(os.environ.get("LOCALAPPDATA", ""), "WisprFlow", "Wispr Flow.exe")
-            self.settings.setValue("voice", FLOW if os.path.exists(flow) else LIVE)
+            # Fresh installs: on-device streaming speech (Parakeet) by default, no third-party app required.
+            self.settings.setValue("voice", LIVE)
         apply_pause(self.settings.value("pause", "Normal · 0.6 s"))
         if self.settings.value("voice") == LIVE:
             warm_speech(PAUSE[0])
@@ -159,7 +158,7 @@ class Window(Drive, Live, Extras, QWidget):
         self.refresh()
         self.tray = QSystemTrayIcon(QApplication.windowIcon(), self)
         menu = QMenu(self)
-        menu.addAction("Show Windfall", self.to_launcher)
+        menu.addAction("Show Lumi", self.to_launcher)
         menu.addAction("Start or stop session", lambda: self.activate())
         self.setup_extras(menu)
         menu.addAction("Quit", self.close)
@@ -215,13 +214,13 @@ class Window(Drive, Live, Extras, QWidget):
         sky = Sky()
         art = box(sky, True, 17, 0)
         head = box(None, False, 0, 5)
-        head.addWidget(label("Windfall", "brand"))
+        head.addWidget(label("Lumi", "brand"))
         head.addStretch()
         for symbol, fn, tip in [
             ("history", self.history, "Recent and saved requests"),
             ("gear", lambda: preferences(self), "Shortcut, voice and appearance"),
             ("min", self.minimize, "Minimize to tray"),
-            ("close", self.close, "Quit Windfall"),
+            ("close", self.close, "Quit Lumi"),
         ]:
             head.addWidget(button("", fn, symbol, "glass", tip))
         art.addLayout(head)
@@ -396,7 +395,7 @@ class Window(Drive, Live, Extras, QWidget):
             self.seen.add(now, window)
         busy = bool(
             self.work or self.driving or self.session or self.dreaming or self.checking
-            or self.dictation.busy or QApplication.activeModalWidget() or talk.busy()
+            or QApplication.activeModalWidget() or talk.busy()
         )
         if (
             self.client == LOCAL
@@ -405,7 +404,7 @@ class Window(Drive, Live, Extras, QWidget):
         ):
             return
         try:
-            reason = heartbeat.moment(now, self.settings.value("checkins", heartbeat.HOURLY), idle, busy, window, quiet, self.seen)
+            reason = heartbeat.moment(now, self.settings.value("checkins", heartbeat.SCHEDULED), idle, busy, window, quiet, self.seen)
         except OSError:
             return
         if not reason:
@@ -435,13 +434,13 @@ class Window(Drive, Live, Extras, QWidget):
 
     def say_checkin(self, message):
         """Show a check-in: in the pill during a session, else as a Windows notification."""
-        if self.closing or self.work or self.driving or self.dictation.busy:
+        if self.closing or self.work or self.driving:
             return  # the user started something meanwhile; don't talk over it
         self.checkin_said = (time.monotonic(), message)
         if self.live:
-            self.pill.add("Windfall", message)
+            self.pill.add("Lumi", message)
             return
-        self.tray.showMessage("Windfall", message, QApplication.windowIcon(), 20000)
+        self.tray.showMessage("Lumi", message, QApplication.windowIcon(), 20000)
         voice = self.settings.value("speak", talk.HIGHER)
         if voice in talk.VOICES:
             talk.say(message, voice)
@@ -479,12 +478,6 @@ class Window(Drive, Live, Extras, QWidget):
         msg = wt.MSG.from_address(int(message))
         if msg.message == 0x312 and msg.wParam == 78:
             QTimer.singleShot(0, lambda: self.activate(True))
-            return True, 0
-        if msg.message == 0x312 and msg.wParam == 79:  # Right Ctrl double tap (native hooks)
-            QTimer.singleShot(0, self.quick_action)
-            return True, 0
-        if msg.message == 0x312 and msg.wParam == 80:  # Ctrl+Win+H
-            QTimer.singleShot(0, self.toggle_dictation)
             return True, 0
         return False, 0
 
@@ -939,7 +932,7 @@ class Window(Drive, Live, Extras, QWidget):
             self.notice.setText(message)
 
     def run(self, audio=None):
-        if self.work or self.dictation.busy:
+        if self.work:
             return
         if self.listening:
             self.pause_voice()
@@ -1283,8 +1276,6 @@ class Window(Drive, Live, Extras, QWidget):
             self.pill.status("Checking the result…", True)
 
     def halt(self):
-        if self.dictation.busy:
-            self.dictation.cancel()
         self.stop_steering()
         self.next_voice = None
         self.lanes.set()
@@ -1343,7 +1334,7 @@ def main():
     setup()
     log.info("Windfall %s started", __version__)
     app = QApplication(sys.argv)
-    app.setApplicationName("Windfall")
+    app.setApplicationName("Lumi")
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(logo())
     app.setStyleSheet(STYLE)

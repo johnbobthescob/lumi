@@ -13,13 +13,18 @@ separate from your own browser profile.
 
 import base64
 import io
+import ipaddress
 import itertools
 import json
 import os
+import re
+import socket
 import subprocess
 import threading
 import time
+import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from pathlib import Path
 
@@ -33,12 +38,13 @@ from .workspace import View, Window, visibly_different
 
 PROFILE = Path(os.environ.get("LOCALAPPDATA", ".")) / "Windfall" / "browser"
 NOTE = (
-    "You are working inside YOUR OWN browser window (Windfall's browser), not the user's desktop. "
+    "You are working inside YOUR OWN browser window (Lumi's browser), not the user's desktop. "
     "The screenshot is the current page only. Use go for web addresses, switch for the tabs listed under "
-    "open windows, key ctrl+t / ctrl+w to open or close a tab, alt+left / alt+right for back and forward. "
-    "open (apps), find and draw are unavailable here. The user keeps their own mouse, keyboard and windows and "
-    "works at the same time: your pointer and keys reach only this window, so you never need keyboard focus and "
-    "never wait for them. Keyboard games (2048 etc.) work here with keys."
+    "open windows, key ctrl+t / ctrl+w to open or close a tab, alt+left / alt+right for back and forward, "
+    "and extract (+ download) to read page text or grab multiple images/links in one step instead of clicking "
+    "them one by one. open (apps), find and draw are unavailable here. The user keeps their own mouse, keyboard "
+    "and windows and works at the same time: your pointer and keys reach only this window, so you never need "
+    "keyboard focus and never wait for them. Keyboard games (2048 etc.) work here with keys."
 )
 
 
@@ -289,7 +295,7 @@ class Browser:
             raise RuntimeError(message["error"].get("message", "Browser error"))
         return message.get("result", {})
 
-    def screenshot(self, quality=75):
+    def screenshot(self, quality=68):
         data = self.call("Page.captureScreenshot", format="jpeg", quality=quality, optimizeForSpeed=True)["data"]
         return Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
 
@@ -370,7 +376,7 @@ class BrowserWindows:
 class BrowserDesk:
     """The pilot's desk, backed by Windfall's browser instead of the whole screen."""
 
-    def __init__(self, rect=None, browser=None, limit=1440, pointer=None, *, windows=None, lane=PRIMARY):
+    def __init__(self, rect=None, browser=None, limit=1088, pointer=None, *, windows=None, lane=PRIMARY):
         self.windows = windows or BrowserWindows()
         self.lane = lane
         self.rect = rect
@@ -482,6 +488,78 @@ class BrowserDesk:
         if preview and dev.origin == preview[0] and dev.spoken():
             preview[1].errors = (report if since is None else dev.report())[:1600]
         return report
+
+    def extract(self, kind="images", limit=20):
+        """Read images, links or readable text straight from the active browser tab via CDP."""
+        kind = str(kind or "images").strip().casefold()
+        if kind not in ("images", "links", "text"):
+            raise ValueError('extract kind must be "images", "links" or "text".')
+        if kind == "text":
+            cap = min(6000, max(200, int(limit) if isinstance(limit, (int, float)) else 4000))
+            expr = (
+                "(() => {"
+                " const text = (document.body && document.body.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();"
+                f" return {{title: document.title || '', url: location.href || '', text: text.slice(0, {cap})}};"
+                "})()"
+            )
+            res = self.browser.call("Runtime.evaluate", expression=expr, returnByValue=True)
+            val = (res.get("result") or {}).get("value") or {}
+            text = str(val.get("text") or "").strip()
+            header = f"{val.get('title', '')} ({val.get('url', '')})".strip()
+            return (header + "\n\n" + text).strip() if text else f"{header}\n(no readable text)"
+        cap = min(40 if kind == "images" else 50, max(1, int(limit) if isinstance(limit, (int, float)) else 20))
+        if kind == "images":
+            expr = (
+                "(() => {"
+                " const best = (img) => {"
+                "  const ss = (img.getAttribute('srcset') || '').split(',').map(s => s.trim()).filter(Boolean);"
+                "  let pick = '', bestW = 0;"
+                "  for (const part of ss) {"
+                "   const [u, w] = part.split(/\\s+/);"
+                "   const n = parseFloat(w) || 0;"
+                "   if (u && n >= bestW) { bestW = n; pick = u; }"
+                "  }"
+                "  return pick || img.currentSrc || img.src || '';"
+                " };"
+                " const seen = new Set(), out = [];"
+                " const imgs = Array.from(document.querySelectorAll('img')).map(img => {"
+                "  const r = img.getBoundingClientRect();"
+                "  const w = Math.max(r.width, img.naturalWidth || 0);"
+                "  const h = Math.max(r.height, img.naturalHeight || 0);"
+                "  return {img, r, w, h, url: best(img), alt: (img.alt || '').trim().slice(0, 80)};"
+                " }).filter(x => x.url && /^https?:\\/\\//i.test(x.url) && x.w >= 80 && x.h >= 80);"
+                " imgs.sort((a, b) => (Math.round(a.r.top / 40) - Math.round(b.r.top / 40)) || (a.r.left - b.r.left));"
+                f" for (const x of imgs) {{ if (seen.has(x.url)) continue; seen.add(x.url); out.push({{alt: x.alt, w: Math.round(x.w), h: Math.round(x.h), url: x.url}}); if (out.length >= {cap}) break; }}"
+                " return out;"
+                "})()"
+            )
+            res = self.browser.call("Runtime.evaluate", expression=expr, returnByValue=True)
+            rows = (res.get("result") or {}).get("value") or []
+            if not rows:
+                return "No content images found on this page."
+            return "\n".join(
+                f"{i}. [{r.get('w', 0)}x{r.get('h', 0)}] {r.get('alt') or 'image'} — {r.get('url', '')}"
+                for i, r in enumerate(rows, 1)
+            )
+        expr = (
+            "(() => {"
+            " const seen = new Set(), out = [];"
+            " for (const a of document.querySelectorAll('a[href]')) {"
+            "  const url = a.href || '';"
+            "  if (!/^https?:\\/\\//i.test(url) || seen.has(url)) continue;"
+            "  const text = (a.innerText || a.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 90);"
+            "  if (!text) continue;"
+            "  seen.add(url); out.push({text, url});"
+            f"  if (out.length >= {cap}) break;"
+            " }"
+            " return out;"
+            "})()"
+        )
+        res = self.browser.call("Runtime.evaluate", expression=expr, returnByValue=True)
+        rows = (res.get("result") or {}).get("value") or []
+        if not rows:
+            return "No links found on this page."
+        return "\n".join(f"{i}. {r.get('text', '')} — {r.get('url', '')}" for i, r in enumerate(rows, 1))
 
     def touched(self):
         return False  # you using your own PC never pauses work in Windfall's browser
@@ -720,3 +798,88 @@ class BrowserDesk:
             if last is not None and not visibly_different(last, frame) and (not slow or time.monotonic() - began > 0.45):
                 return
             last = frame
+
+
+_EXT_BY_TYPE = {
+    "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+    "image/gif": ".gif", "image/avif": ".avif", "image/svg+xml": ".svg", "application/pdf": ".pdf",
+}
+_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+_MAX_DOWNLOAD_URLS = 25
+_MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
+
+
+def _public_http_url(raw):
+    url = str(raw or "").strip()
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Only http:// and https:// URLs are allowed.")
+    host = parsed.hostname
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f"Could not resolve {host}.") from exc
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            raise ValueError("Local or private network URLs cannot be downloaded.")
+    return url
+
+
+def _safe_folder(name):
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(name or "lumi").strip()).strip("-").lower()
+    return cleaned[:48] or "lumi"
+
+
+def download_urls(urls, folder="lumi", dest_root=None):
+    """Download up to 25 public http(s) URLs concurrently into ~/Downloads/Lumi/<folder>/."""
+    if not isinstance(urls, list) or not urls:
+        raise ValueError("download needs a non-empty list of URLs.")
+    cleaned = []
+    seen = set()
+    for u in urls:
+        s = str(u or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            cleaned.append(s)
+        if len(cleaned) >= _MAX_DOWNLOAD_URLS:
+            break
+    if not cleaned:
+        raise ValueError("download needs at least one valid URL.")
+    root = Path(dest_root) if dest_root is not None else (Path.home() / "Downloads" / "Lumi")
+    target_dir = root / _safe_folder(folder)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+
+    def fetch(idx_url):
+        idx, raw = idx_url
+        url = _public_http_url(raw)
+        req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            final_url = resp.geturl()
+            if final_url != url:
+                _public_http_url(final_url)
+            ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().casefold()
+            data = resp.read(_MAX_DOWNLOAD_BYTES + 1)
+            if len(data) > _MAX_DOWNLOAD_BYTES:
+                raise ValueError("File exceeded 25 MB limit.")
+            ext = _EXT_BY_TYPE.get(ctype) or Path(urllib.parse.urlparse(final_url).path).suffix.lower()
+            if not re.fullmatch(r"\.[a-z0-9]{2,5}", ext or ""):
+                ext = ".bin"
+            out = target_dir / f"{stamp}-{idx:02d}{ext}"
+            out.write_bytes(data)
+            return out.name
+
+    saved, failed = [], []
+    with ThreadPoolExecutor(max_workers=min(6, len(cleaned)), thread_name_prefix="Lumi download") as pool:
+        for idx, fut in [(i, pool.submit(fetch, (i, u))) for i, u in enumerate(cleaned, 1)]:
+            try:
+                saved.append(fut.result())
+            except Exception as exc:  # noqa: BLE001 - report per-file failures without aborting batch
+                failed.append(f"#{idx}: {exc}")
+    if not saved:
+        raise RuntimeError("Download failed: " + "; ".join(failed[:3]))
+    msg = f"Downloaded {len(saved)} of {len(cleaned)} files to {target_dir}."
+    if failed:
+        msg += f" ({len(failed)} failed: {'; '.join(failed[:2])})"
+    return msg

@@ -1,3 +1,3 @@
-"""Windfall: talk to your Windows PC and let an AI model drive it."""
+"""Lumi: voice-first AI partner that weaves your Windows browser, apps, and coding agents together."""
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"

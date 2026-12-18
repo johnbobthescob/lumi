@@ -1,10 +1,8 @@
 """Regression tests for reliability fixes across voice, automation, browser, and services."""
 
 import datetime as dt
-import json
 import threading
 import time
-from array import array
 from unittest.mock import Mock
 
 from PIL import Image
@@ -12,9 +10,7 @@ from PIL import Image
 from windfall import (
     agents,
     browser,
-    cards,
     config,
-    dictate,
     heartbeat,
     instant,
     knowledge,
@@ -22,9 +18,7 @@ from windfall import (
     launcher,
     mcp,
     pilot,
-    quick,
     repos,
-    resume,
     talk,
     tasks,
 )
@@ -141,48 +135,6 @@ def test_talk_is_echo_expires_after_playback_finishes(monkeypatch):
     assert talk.is_echo("I opened your tab")
 
 
-def test_dictate_recognize_flushes_pending_words_on_stop(monkeypatch):
-    import sys
-    import types
-
-    class FakeStream:
-        def __init__(self, **kw):
-            self.cb = kw["callback"]
-
-        def __enter__(self):
-            self.cb(b"\x00\x00" * 1600, 1600, None, None)
-            return self
-
-        def __exit__(self, *a):
-            pass
-
-    class FakeDecoder:
-        def __init__(self, on_partial, on_final, pause, polish=None):
-            self.previous = ""
-            self.heard = array("h")
-            self.start = 0
-            self.last_ms = 12.0
-
-        def feed(self, samples):
-            if not self.previous:
-                self.previous = "hello world"
-                self.heard.extend([100] * 160)
-
-        def finished(self, text, heard):
-            return text + "!"
-
-    stop = threading.Event()
-    stop.set()
-    finals = []
-    fake_sd = types.SimpleNamespace(RawInputStream=FakeStream)
-    monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
-    monkeypatch.setattr(dictate.listen, "ready", lambda *a: True)
-    monkeypatch.setattr(dictate.listen, "finish_ready", lambda: False)
-    monkeypatch.setattr(dictate.listen, "_Decoder", FakeDecoder)
-    dictate.recognize(stop, lambda _: None, lambda t, ms: finals.append((t, ms)))
-    assert finals == [("hello world!", 12.0)]
-
-
 def test_launcher_refreshes_soon_after_boot_and_backs_off_on_failure(monkeypatch):
     monkeypatch.setattr(launcher, "_apps", [])
     monkeypatch.setattr(launcher, "_loaded", None)
@@ -210,27 +162,6 @@ def test_heartbeat_parse_skips_invalid_date():
     assert len(timed) == 1 and timed[0][4] == "valid date"
 
 
-def test_cards_unfences_json_and_recovers_bad_snooze(tmp_path, monkeypatch):
-    monkeypatch.setattr(cards, "path", lambda: tmp_path / "cards.json")
-    out = cards._ask(lambda _: '```json\n{"candidates": [{"title": "A"}]}\n```', "p", {}, "candidates")
-    assert out == [{"title": "A"}]
-    row = {
-        "title": "Test",
-        "sources": ["x"],
-        "state": "snoozed",
-        "until": "not-a-date",
-        "body": "b",
-        "run_prompt": "r",
-        "button": "Go",
-        "review": "rev",
-        "kind": "task",
-    }
-    row["id"] = cards._identity(row)
-    (tmp_path / "cards.json").write_text(json.dumps([row]), encoding="utf-8")
-    active = cards.active()
-    assert len(active) == 1 and active[0]["state"] == "active"
-
-
 def test_knowledge_trim_decision_and_fenced_update(tmp_path, monkeypatch):
     monkeypatch.setattr(knowledge, "folder", lambda: tmp_path / "knowledge")
     big = "2026-12-18 — New\n" + (knowledge.HISTORY + "2026-01-01\n" + ("x" * 1200)) * 5
@@ -254,28 +185,6 @@ def test_config_shortcut_without_spaces():
     assert config.resolve("shortcut", "Alt+Space") == ("shortcut", "Alt + Space")
 
 
-def test_resume_editor_folder_handles_null_last_active_window(tmp_path, monkeypatch):
-    proj = tmp_path / "skydive"
-    proj.mkdir()
-    app_data = tmp_path / "appdata"
-    storage = app_data / "Code" / "User" / "globalStorage" / "storage.json"
-    storage.parent.mkdir(parents=True)
-    storage.write_text(
-        json.dumps(
-            {
-                "profileAssociations": {"workspaces": {}},
-                "windowsState": {
-                    "lastActiveWindow": None,
-                    "openedWindows": [{"folder": proj.as_uri()}],
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("APPDATA", str(app_data))
-    assert resume._editor_folder("code.exe", "app.py - skydive - Visual Studio Code") == str(proj)
-
-
 def test_repos_preserves_github_fields_on_transient_failure(tmp_path, monkeypatch):
     prev = {"path": str(tmp_path.absolute()), "branch": "main", "dirty": 0, "runs": [("CI", "success")], "reviews": [7]}
     monkeypatch.setattr(repos, "_run", lambda repo, *args: "# branch.head main\0" if args[0] == "git" and args[1] == "status" else None)
@@ -294,16 +203,6 @@ def test_agents_toml_bom_and_no_trailing_newline(tmp_path):
     assert agents.toml_edit(cfg, "notify", None, check=True) is False
 
 
-def test_quick_read_only_action_does_not_report_last_wrote():
-    ctx = quick.Context(1, 2, (3,), "code.exe", "old title", "Editor", "edit", True, "hello", "hello", 0)
-    q = quick.Quick(lambda _: "An explanation")
-    q._undo = (ctx, "prev")
-    out = q.execute(quick.Action("explain"), ctx)
-    assert out == "An explanation"
-    assert q.can_undo is True
-    assert q.last_wrote is False
-
-
 def test_mcp_task_status_tool(monkeypatch):
     seen = []
     monkeypatch.setattr(mcp, "request", lambda path, data=None: (seen.append((path, data)) or {"status": "done"}))
@@ -319,8 +218,8 @@ def test_tasks_requeue(tmp_path, monkeypatch):
     assert tasks.next_for("Blue", dt.datetime.now() + dt.timedelta(seconds=5))["id"] == row["id"]
 
 
-def test_extras_cards_and_knowledge_stamp_keys():
-    from windfall.extras import CARDS_EVERY, KNOWLEDGE_EVERY, Extras
+def test_extras_knowledge_stamp_key():
+    from windfall.extras import KNOWLEDGE_EVERY, Extras
 
     class FakeOwner(Extras):
         def __init__(self):
@@ -340,10 +239,6 @@ def test_extras_cards_and_knowledge_stamp_keys():
             return self._Jobs(self.submitted)
 
     owner = FakeOwner()
-    assert owner.due("cards", CARDS_EVERY)
-    owner.background("Ready cards", lambda: None, stamp_key="cards")
-    assert not owner.due("cards", CARDS_EVERY)
-    owner.job_running = False
     assert owner.due("knowledge", KNOWLEDGE_EVERY)
     owner.background("Knowledge", lambda: None, stamp_key="knowledge")
     assert not owner.due("knowledge", KNOWLEDGE_EVERY)

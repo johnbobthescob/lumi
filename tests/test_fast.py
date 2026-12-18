@@ -401,7 +401,7 @@ def test_screen_grab_falls_back_when_native_is_unsuitable(monkeypatch):
         return Image.new("RGB", (bbox[2] - bbox[0], bbox[3] - bbox[1]), "#101010")
 
     monkeypatch.setattr(fast.ImageGrab, "grab", fake)
-    assert fast.grab((0, 0, 40000, 100), True).size == (1440, 4)  # beyond what the DLL accepts
+    assert fast.grab((0, 0, 40000, 100), True).size == (1088, 3)  # beyond what the DLL accepts
     assert seen == [(0, 0, 40000, 100)]
 
 
