@@ -12,12 +12,13 @@ from dataclasses import dataclass
 
 import win32process
 from comtypes import COMError
-from PIL import Image, ImageChops, ImageGrab, ImageStat
+from PIL import ImageGrab
 
 from . import desktop as win
 from . import elements, launcher
 from .apps import process_path
-from .freefall.gate import diff_score, downscale, thumbnail
+from .fast import downscale, is_blank, visibly_different
+from .freefall.gate import diff_score, thumbnail
 from .pilot import PROTECTED, Changed
 from .providers import check
 
@@ -199,16 +200,6 @@ def list_windows(rect):
 MAX_ELEMENTS = 40
 
 
-def visibly_different(a, b, size=(320, 180), level=28, pixels=10):
-    """True when at least `pixels` pixels of two frames differ clearly."""
-    if a is None or b is None:
-        return True
-    a = a.convert("L").resize(size, Image.Resampling.BILINEAR)
-    b = b.convert("L").resize(size, Image.Resampling.BILINEAR)
-    histogram = ImageChops.difference(a, b).histogram()
-    return sum(histogram[level:]) >= pixels
-
-
 def centre_of(hwnd):
     l, t, r, b = win.gui.GetWindowRect(hwnd)
     return (l + r) // 2, (t + b) // 2
@@ -261,7 +252,7 @@ class Desktop:
                 continue
             try:
                 self.sample()
-            except Exception:
+            except Exception:  # noqa: BLE001 - sampling retries while the display changes
                 self.latest = None
                 self.end.wait(0.05)
 
@@ -351,7 +342,7 @@ class Desktop:
         _, hwnd, image = cached
         if not self.main:
             hwnd = self.working_window()
-        if max(ImageStat.Stat(image.resize((64, 36))).stddev) < 2:
+        if is_blank(image):
             raise RuntimeError("The screen is blank or locked.")
         controls = ()
         try:
@@ -398,7 +389,7 @@ class Desktop:
             return " → ".join(labels)
         self.borrow(stop)
         self.front(stop)
-        hwnd, app = self.foreground()
+        _hwnd, app = self.foreground()
         if act.verb == "go":
             if app not in BROWSERS:
                 raise RuntimeError("No browser is in front. Open or switch to one first.")

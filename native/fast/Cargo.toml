@@ -1,0 +1,22 @@
+[package]
+name = "windfall_fast"
+version = "0.1.0"
+edition = "2021"
+description = "Windfall window capture, fast downscale and visual change detection"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fast_image_resize = { version = "5", default-features = false, features = ["only_u8x4"] }
+
+[dependencies.windows-sys]
+version = "0.59"
+features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

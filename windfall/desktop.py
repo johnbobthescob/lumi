@@ -9,14 +9,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import uiautomation as auto
+import win32api
 import win32gui as gui
 import win32process
 import win32ui
 from comtypes import COMError
 from PIL import Image, ImageChops, ImageStat
 
-from . import native
-from .freefall.gate import diff_score, downscale, thumbnail
+from . import fast, native
+from .freefall.gate import diff_score, thumbnail
 from .plan import KEYS
 from .providers import check
 
@@ -45,6 +46,38 @@ class Target:
         if user.IsHungAppWindow(self.hwnd):
             raise RuntimeError("The selected window isn't responding.")
         return gui.GetWindowRect(self.hwnd)
+
+
+class _LastInput(ct.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
+
+
+def idle_seconds():
+    """Seconds since the user last touched the mouse or keyboard."""
+    info = _LastInput(ct.sizeof(_LastInput), 0)
+    if not user.GetLastInputInfo(ct.byref(info)):
+        return 0.0
+    return ((ct.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
+
+
+def do_not_disturb():
+    """True while the user is presenting, locked, or has a fullscreen app in front."""
+    state = ct.c_int(0)
+    try:
+        if ct.windll.shell32.SHQueryUserNotificationState(ct.byref(state)) == 0 and state.value in (1, 4):
+            return True  # 1: locked or screen saver, 4: presentation mode
+    except OSError:
+        pass
+    try:
+        hwnd = gui.GetForegroundWindow()
+        if not hwnd or gui.GetClassName(hwnd) in ("Progman", "WorkerW", "Shell_TrayWnd"):
+            return False
+        left, top, right, bottom = gui.GetWindowRect(hwnd)
+        monitor = win32api.GetMonitorInfo(win32api.MonitorFromWindow(hwnd, 2))["Monitor"]
+        # A maximized window stops at the taskbar; a fullscreen one covers it.
+        return left <= monitor[0] and top <= monitor[1] and right >= monitor[2] and bottom >= monitor[3]
+    except (gui.error, win32api.error, OSError):
+        return False
 
 
 def windows():
@@ -88,6 +121,15 @@ def capture(target):
     w, hgt = right - left, bottom - top
     if min(w, hgt) < 32 or w * hgt > 32_000_000:
         raise RuntimeError("Resize the selected window before capture.")
+    image = fast.capture_window(h, (w, hgt), 1440, _print_window)
+    if target.validate() != rect:
+        raise RuntimeError("The window moved. Try again.")
+    if fast.is_blank(image, (100, 70)):
+        raise RuntimeError("The window looks blank or protected. Pick another window.")
+    return image, rect
+
+
+def _print_window(h, w, hgt):
     handle = gui.GetWindowDC(h)
     src = mem = bmp = old = None
     try:
@@ -109,12 +151,7 @@ def capture(target):
         if src:
             src.DeleteDC()
         gui.ReleaseDC(h, handle)
-    if target.validate() != rect:
-        raise RuntimeError("The window moved. Try again.")
-    image = downscale(image, 1440)
-    if max(ImageStat.Stat(image.resize((100, 70))).stddev) < 2:
-        raise RuntimeError("The window looks blank or protected. Pick another window.")
-    return image, rect
+    return image
 
 
 @dataclass(frozen=True)
