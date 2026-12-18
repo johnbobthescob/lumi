@@ -92,6 +92,17 @@ class Server:
             if events is not None:
                 events.put(msg)
             return
+        method = msg.get("method")
+        if method in ("account/rateLimits/updated", "thread/tokenUsage/updated"):
+            try:  # feed the plan-limit meter; never let it break the stream
+                from . import usage
+
+                if method == "account/rateLimits/updated":
+                    usage.observe_rate_limits(msg.get("params") or {})
+                else:
+                    usage.observe_tokens(msg.get("params") or {})
+            except Exception:  # noqa: BLE001, S110
+                pass
         thread = (msg.get("params") or {}).get("threadId")
         if thread:
             for chat in self.clients.copy():
@@ -310,6 +321,13 @@ class Conversation:
                 self.new_thread(stop)
                 if self.memo:
                     self.carry = "Earlier in this session (older screenshots dropped): " + " | ".join(self.memo[-8:])
+                if getattr(self, "memory_sent", False):
+                    from . import memory
+
+                    # The new thread never saw the user's profile; carry it over.
+                    self.carry = "\n\n".join(
+                        filter(None, [memory.block(), getattr(self, "knowledge_block", ""), self.carry])
+                    )
             if self.carry:
                 prompt, self.carry = self.carry + "\n\n" + prompt, ""
             return self.turn_with_retry(prompt, image, stop, audio, on_text)

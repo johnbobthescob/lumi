@@ -14,18 +14,20 @@ from windfall.art import logo
 if __name__ == "__main__":
     os.chdir(Path(__file__).parent)
     dist = os.environ.get("WINDFALL_DIST", "dist")  # build beside a running copy if needed
-    subprocess.run([sys.executable, "-m", "pytest", "-q"], check=True)
     comtypes.client.GetModule("UIAutomationCore.dll")
     native = []
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo.exe")
     if Path(cargo).exists():
-        # The Rust input hooks; without them Windfall falls back to Python hooks.
-        subprocess.run([cargo, "build", "--release", "--quiet"], cwd="native/hooks", check=True)
         Path("windfall/bin").mkdir(exist_ok=True)
-        shutil.copyfile("native/hooks/target/release/windfall_hooks.dll", "windfall/bin/windfall_hooks.dll")
-        native = ["--add-data", "windfall/bin/windfall_hooks.dll;windfall/bin"]
+        for kind in ("hooks", "fast"):
+            crate = Path("native") / kind
+            subprocess.run([cargo, "build", "--release", "--quiet"], cwd=crate, check=True)
+            dll = Path("windfall/bin") / f"windfall_{kind}.dll"
+            shutil.copyfile(crate / "target" / "release" / dll.name, dll)
+            native.extend(["--add-data", f"{dll};windfall/bin"])
     else:
-        print("cargo not found: building without the Rust input hooks")
+        print("cargo not found: building with Python input hooks and image processing")
+    subprocess.run([sys.executable, "-m", "pytest", "-q"], check=True)
     # A read-only copy of the source, so Windfall can answer questions about itself.
     source = Path("build/source")
     shutil.rmtree(source, ignore_errors=True)

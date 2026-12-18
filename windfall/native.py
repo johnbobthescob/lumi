@@ -35,7 +35,9 @@ def hooks():
                     continue
                 lib.wf_start.argtypes = [c.c_ssize_t, c.c_size_t]
                 lib.wf_start.restype = c.c_int
-                for name in ("wf_chord", "wf_watch_mouse", "wf_uia_focus"):
+                for name in ("wf_chord", "wf_watch_mouse", "wf_uia_focus", "wf_quick"):
+                    if not hasattr(lib, name):  # an older DLL without the quick tap
+                        continue
                     getattr(lib, name).argtypes = [c.c_int]
                     getattr(lib, name).restype = None
                 lib.wf_idle_ms.restype = c.c_uint64

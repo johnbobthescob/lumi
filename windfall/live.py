@@ -57,7 +57,7 @@ class Live:
             return
         try:
             image, _ = win.capture(self.target)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - surface capture failures in the launcher
             self.notice.setText(str(e))
             return
         d = Sheet(self, "Select an area")
@@ -96,12 +96,12 @@ class Live:
                         and 0 <= (top + bottom) / 2 - r.y() < r.height() * screen.devicePixelRatio()
                     ):
                         return screen
-            except Exception:
-                pass
+            except Exception:  # noqa: BLE001 - a stale target uses the launcher screen
+                return self.screen()
         return self.screen()
 
     def activate(self, shortcut=False):
-        if QApplication.activeModalWidget():
+        if self.dictation.busy or QApplication.activeModalWidget():
             return
         talk.hush()
         if self.live or self.session or self.work:
@@ -142,7 +142,7 @@ class Live:
             try:
                 value = dictate(DIRECT, stop, lambda status: None)
                 self.buffered.emit(stop, value, None)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - relay worker errors to the GUI
                 self.buffered.emit(stop, None, exc)
 
         threading.Thread(target=task, daemon=True).start()
@@ -246,7 +246,7 @@ class Live:
                 else:
                     value = dictate(engine, stop, report)
                 self.heard.emit(stop, value, None)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - relay worker errors to the GUI
                 self.heard.emit(stop, None, exc)
 
         threading.Thread(target=task, daemon=True).start()
@@ -375,8 +375,9 @@ class Live:
         )
         self.pill.add(who, text)
         self.pill.entry.setFocus()
+        lane, self.voice_lane = getattr(self, "voice_lane", None), None
         if who == "Windfall" and not self.ahead:
-            talk.say(text, self.settings.value("speak", talk.HIGHER))
+            talk.say(text, self.settings.value("speak", talk.HIGHER), lane)
         if self.pending_voice:
             audio = self.pending_voice
             self.pending_voice = None

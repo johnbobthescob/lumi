@@ -33,7 +33,11 @@ const VK_LWIN: i32 = 0x5B;
 const VK_RWIN: i32 = 0x5C;
 const VK_CAPITAL: u32 = 0x14;
 const VK_ESCAPE: u32 = 0x1B;
+const VK_RCONTROL: u32 = 0xA3;
 const CHORD_ID: usize = 78; // the WM_HOTKEY id Windfall already handles
+const QUICK_ID: usize = 79; // WM_HOTKEY id for a double tap of Right Ctrl
+const TAP_MS: u64 = 300; // longest press that still counts as a tap
+const DOUBLE_MS: u64 = 450; // longest gap between the two taps
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0); // where the chord is posted
 static TAG: AtomicUsize = AtomicUsize::new(0); // dwExtraInfo on Windfall's own input
@@ -47,6 +51,10 @@ static MOUSE: AtomicU32 = AtomicU32::new(0); // physical mouse moves, clicks and
 static ESCAPES: AtomicU32 = AtomicU32::new(0); // Escape pressed twice within a second
 static LAST_ESC: AtomicU64 = AtomicU64::new(0);
 static ESC_DOWN: AtomicBool = AtomicBool::new(false);
+static QUICK: AtomicBool = AtomicBool::new(false); // watch for a Right Ctrl double tap
+static RCTRL_DOWN: AtomicU64 = AtomicU64::new(0); // when Right Ctrl went down (0 = up)
+static RCTRL_CLEAN: AtomicBool = AtomicBool::new(false); // no other key since it went down
+static LAST_TAP: AtomicU64 = AtomicU64::new(0); // when the last clean Right Ctrl tap ended
 static THREAD: Mutex<Option<(u32, std::thread::JoinHandle<()>)>> = Mutex::new(None);
 
 fn now() -> u64 {
@@ -79,6 +87,9 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
                 }
             }
         }
+        if k.dwExtraInfo != TAG.load(SeqCst) && k.flags & LLKHF_INJECTED == 0 && QUICK.load(SeqCst) {
+            quick_tap(k.vkCode, pressing, releasing);
+        }
         if k.dwExtraInfo != TAG.load(SeqCst) {
             if pressing {
                 let escape = k.vkCode == VK_ESCAPE;
@@ -99,6 +110,40 @@ unsafe extern "system" fn keyboard(code: i32, msg: WPARAM, data: LPARAM) -> LRES
         }
     }
     CallNextHookEx(std::ptr::null_mut(), code, msg, data)
+}
+
+/// Two quick taps of Right Ctrl on their own post WM_HOTKEY(QUICK_ID).
+/// Any other key in between, or a long press, cancels it, so Ctrl shortcuts
+/// typed with Right Ctrl never trigger it. Physical keys only.
+unsafe fn quick_tap(vk: u32, pressing: bool, releasing: bool) {
+    if vk != VK_RCONTROL {
+        if pressing {
+            RCTRL_CLEAN.store(false, SeqCst);
+            LAST_TAP.store(0, SeqCst);
+        }
+        return;
+    }
+    let t = now();
+    if pressing {
+        if RCTRL_DOWN.load(SeqCst) == 0 {
+            RCTRL_DOWN.store(t, SeqCst);
+            RCTRL_CLEAN.store(true, SeqCst);
+        }
+        return;
+    }
+    if !releasing {
+        return;
+    }
+    let pressed = RCTRL_DOWN.swap(0, SeqCst);
+    if pressed == 0 || !RCTRL_CLEAN.swap(false, SeqCst) || t.saturating_sub(pressed) > TAP_MS {
+        LAST_TAP.store(0, SeqCst);
+        return;
+    }
+    let last = LAST_TAP.swap(t, SeqCst);
+    if last != 0 && t.saturating_sub(last) <= DOUBLE_MS {
+        LAST_TAP.store(0, SeqCst);
+        PostMessageW(WINDOW.load(SeqCst) as HWND, WM_HOTKEY, QUICK_ID, 0);
+    }
 }
 
 unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT {
@@ -195,6 +240,14 @@ pub extern "C" fn wf_chord(on: i32) {
     if on == 0 {
         CAPS_HELD.store(false, SeqCst);
     }
+}
+
+/// Watch for a Right Ctrl double tap (1) or ignore it (0).
+#[no_mangle]
+pub extern "C" fn wf_quick(on: i32) {
+    QUICK.store(on != 0, SeqCst);
+    LAST_TAP.store(0, SeqCst);
+    RCTRL_DOWN.store(0, SeqCst);
 }
 
 /// Count physical mouse input (1) or ignore it (0). Off outside tasks.

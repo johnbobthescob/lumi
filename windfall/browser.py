@@ -5,7 +5,7 @@ while you keep using your PC. Clicks, typing and scrolling go straight into
 the page through the browser's own input pipeline, so your mouse pointer and
 keyboard focus are never touched and the window doesn't need to be in front.
 
-Deliberately not used: page scripts (the Runtime domain), --enable-automation
+Deliberately not used: page scripts (Runtime events only on local dev sites), --enable-automation
 and WebDriver, which are what sites most often look for. The connection is
 bound to 127.0.0.1 and the profile lives in %LOCALAPPDATA%\\Windfall\\browser,
 separate from your own browser profile.
@@ -25,7 +25,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from .freefall.gate import downscale
+from .devlane import DevLane
+from .fast import downscale
 from .lanes import PRIMARY
 from .providers import check
 from .workspace import View, Window, visibly_different
@@ -60,7 +61,9 @@ def executable():
 class Browser:
     """One browser process on Windfall's profile, and a connection to one tab."""
 
-    def __init__(self, exe=None, profile=PROFILE):
+    def __init__(self, exe=None, profile=PROFILE, *, dev_origins=()):
+        self.dev_origins = tuple(dev_origins)
+        self.dev = None  # console/network diagnostics while the tab is on a local dev site
         self.exe = exe
         self.profile = Path(profile)
         self.port = None
@@ -180,11 +183,19 @@ class Browser:
 
         if self.ws:
             self.ws.close()
+        self.dev = None
         self.tab = tab
         self.ws = connect(tab["webSocketDebuggerUrl"], max_size=None, open_timeout=5, origin=None)
         # The page behaves as if focused even while you use another window.
         self.call("Emulation.setFocusEmulationEnabled", enabled=True)
         self.call("Page.enable")
+        try:
+            frame = self.call("Page.getFrameTree")["frameTree"]["frame"]
+            self.dev = DevLane(lambda method, params: self.call(method, timeout=1, **params), self.dev_origins)
+            self.dev.navigate(frame.get("url", ""))
+            self.dev.sync()
+        except (RuntimeError, KeyError, TypeError):
+            self.dev = None  # diagnostics are a bonus; the lane works without them
 
     def new_window(self):
         # Use the browser endpoint. A new lane never connects to a sibling's page, even briefly.
@@ -211,10 +222,11 @@ class Browser:
             return
         closing = self.tab["id"]
         self.ws.close()
-        self.ws = self.tab = None
+        self.ws = self.tab = self.dev = None
         self.http(f"/json/close/{closing}")
 
     def close(self):
+        self.dev = None
         if self.ws:
             self.ws.close()
             self.ws = None
@@ -235,6 +247,8 @@ class Browser:
                 if left <= 0:
                     raise TimeoutError
                 message = json.loads(self.ws.recv(timeout=left))
+                if self.dev and "method" in message:
+                    self.dev.event(message["method"], message.get("params", {}))
                 if message.get("id") == ident:
                     break
         except TimeoutError:
@@ -244,6 +258,8 @@ class Browser:
         except (WebSocketException, OSError) as exc:
             self.ws = None  # the tab closed or crashed: reconnect on the next look
             raise RuntimeError("Lost the connection to that tab. Look again.") from exc
+        if self.dev and not method.startswith(("Log.", "Network.", "Runtime.", "Performance.")):
+            self.dev.sync()
         if "error" in message:
             raise RuntimeError(message["error"].get("message", "Browser error"))
         return message.get("result", {})
@@ -298,6 +314,7 @@ class BrowserWindows:
         self.process = Browser()
         self.owners = None
         self.selected = {}
+        self.previews = {}  # target -> (verified file URL, build)
 
     def connect(self, browser, rect):
         with self.lock:
@@ -307,9 +324,11 @@ class BrowserWindows:
                 # Take this snapshot before either worker can create another window.
                 self.owners = {t["id"]: PRIMARY for t in host.tabs()}
                 self.selected.clear()
+                self.previews.clear()
             if browser is None:
                 # Separate page sockets and request sequences on the same process.
-                browser = Browser()
+                origins = getattr(host, "dev_origins", ())
+                browser = Browser(dev_origins=origins if isinstance(origins, tuple) else ())
                 browser.port, browser.pid = host.port, host.pid
             return browser
 
@@ -357,6 +376,13 @@ class BrowserDesk:
         else:
             self.browser.attach(tab)
         self.target = self.windows.selected[self.lane] = tab["id"]
+        preview = self.windows.previews.get(self.target)
+        if preview and self.browser.dev:
+            self.browser.dev.preview_url = preview[0]
+            if tab.get("url") == preview[0]:
+                frame = self.browser.call("Page.getFrameTree")["frameTree"]["frame"]
+                self.browser.dev.navigate(frame.get("url", ""))
+                self.browser.dev.sync()
 
     def resume(self):
         owned = self.tabs()
@@ -379,6 +405,43 @@ class BrowserDesk:
 
     def __exit__(self, *exc):
         self.browser.close()
+
+    def preview(self, job):
+        """Open a fresh target without navigating an existing task's page or running another model."""
+        self.browser = self.windows.connect(self.browser, self.rect)
+        try:
+            url = job.entry()
+            if not url:
+                raise RuntimeError("Missing index.html.")
+            target = self.browser.new_window()
+            self.windows.previews[target] = (url, job)
+            self.open_target(target)
+            # Subscribe before navigation so fast scripts can't fail before Runtime.enable.
+            if self.browser.dev:
+                self.browser.dev.navigate(url)
+                self.browser.dev.sync()
+            reply = self.browser.call("Page.navigate", url=url)
+            if reply.get("errorText"):
+                raise RuntimeError("The browser blocked this preview.")
+            self.settle(job.stop, ["go"])
+            self.devcheck()
+        finally:
+            self.browser.close()
+
+    def devcheck(self, since=None):
+        """Console errors, failed requests and timing of this lane's tab on a local dev site."""
+        if getattr(self.browser, "dev", None) is None:
+            return "" if since is not None else "No diagnostics: this tab isn't on a local dev site (localhost)."
+        # Drain pending page notifications on this worker before reading counts.
+        self.browser.call("Page.getFrameTree", timeout=1)
+        dev = self.browser.dev
+        if dev is None or not dev.origin:
+            return "" if since is not None else "No diagnostics: this tab isn't on a local dev site (localhost)."
+        preview = self.windows.previews.get(self.target)
+        report = dev.report() if since is None else dev.spoken(since)
+        if preview and dev.origin == preview[0] and dev.spoken():
+            preview[1].errors = (report if since is None else dev.report())[:1600]
+        return report
 
     def touched(self):
         return False  # you using your own PC never pauses work in Windfall's browser
