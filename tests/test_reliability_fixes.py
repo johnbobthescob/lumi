@@ -53,7 +53,9 @@ def test_lanes_thread_safe_remove_and_clear():
     assert group.latest is None
 
 
-def test_browser_go_surfaces_navigation_error():
+def test_browser_go_surfaces_navigation_error(monkeypatch):
+    monkeypatch.setattr(browser.socket, "getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("93.184.216.34", 443))])
+
     class StubBrowser:
         def call(self, method, **params):
             return {"errorText": "net::ERR_NAME_NOT_RESOLVED"}

@@ -1,5 +1,6 @@
 """Lumi's own browser, with a fake DevTools connection. No browser, input or network."""
 
+import socket
 import threading
 from unittest.mock import Mock
 
@@ -63,7 +64,8 @@ class FakeBrowser:
 
 
 @pytest.fixture
-def desk():
+def desk(monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("93.184.216.34", 443))])
     d = BrowserDesk((1920, 0, 3840, 1080), FakeBrowser())
     with d:
         yield d

@@ -47,13 +47,19 @@ def test_instant_accepts_lumi_wake_word():
     assert res is not None and res[1]["do"] == "scroll"
 
 
-def test_browser_extract_images_links_and_text():
+def test_browser_extract_images_links_and_text(monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("93.184.216.34", 443))])
+
     class StubBrowser:
         def __init__(self):
             self.calls = []
 
         def call(self, method, **params):
             self.calls.append((method, params))
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": {"id": "a", "url": "https://pinterest.com"}}}
+            if method == "Page.createIsolatedWorld":
+                return {"executionContextId": 1}
             expr = params.get("expression", "")
             if "querySelectorAll('img')" in expr:
                 return {"result": {"value": [{"alt": "Thread art", "w": 736, "h": 920, "url": "https://i.pinimg.com/736x/a.jpg"}]}}

@@ -16,6 +16,7 @@ from threading import Event
 
 from .config import SCREEN_MODE, protocol_line, resolve
 from .freefall.gate import diff_score, thumbnail
+from .navigation import named_hosts, web_url
 from .providers import Stopped, ask, check
 
 MAX_TURNS = 150  # hard cap; turns that change nothing are capped by IDLE_TURNS
@@ -49,7 +50,6 @@ PROTECTED = re.compile(
     r"powershell|cmd|cmd\.exe|command prompt|terminal|regedit|registry editor|windows security|credential manager|run as administrator|task manager|password manager|bitlocker|authentication code|remote desktop)\b",
     re.IGNORECASE,
 )
-UNSAFE_URL = re.compile(r"^(?!https?://)[a-z][\w+.-]*:(?!\d)|^\\\\|^[a-z]:[\\/]|^shell:|\s", re.IGNORECASE)
 TYPED = re.compile(r'^type ("(?:[^"\\]|\\.)*")')
 APP_NAME = re.compile(r"[\w .&()+'-]{1,60}")
 # Brief conversational reactions that don't need a fresh vision screenshot on turn 0.
@@ -387,9 +387,10 @@ def parse_line(body, size, controls=(), *, full_trust=False):
         return Action(verb, text=app.strip(), risk=confirm)
     if verb == "go":
         url = body.get("url")
-        if not isinstance(url, str) or not url.strip() or len(url) > 1500 or UNSAFE_URL.search(url.strip()):
+        if not isinstance(url, str) or len(url) > 1500:
             raise ValueError("go needs a web address like example.com or https://…")
-        return Action(verb, text=url.strip(), risk=confirm)
+        web_url(url)
+        return Action(verb, text=url, risk=confirm)
     if verb == "switch":
         return Action(verb, number=_num(body, "window", 1, 99))
     if verb == "remember":
@@ -733,6 +734,8 @@ class Task:
     def _run(self, desk, report, review):
         # Model transcripts ("heard") can replace self.text, but never this input.
         request = self.text.strip() if self.origin == "user" and not self.audio else ""
+        if hasattr(desk, "allowed_hosts"):
+            desk.allowed_hosts = named_hosts(request)
         remember = re.fullmatch(r"(?i:please )?(?i:remember )(?:that )?(.+)", request)
         failures = 0
         seen = []

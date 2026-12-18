@@ -19,6 +19,7 @@ from . import elements, launcher
 from .apps import process_path
 from .fast import downscale, is_blank, visibly_different
 from .freefall.gate import diff_score, thumbnail
+from .navigation import checked_url
 from .pilot import PROTECTED, Changed
 from .providers import check
 
@@ -221,6 +222,8 @@ def move_onto(hwnd, rect):
 
 
 class Desktop:
+    allowed_hosts = frozenset()
+
     def __init__(self, ink=None, color="#7CF0B4", rect=None):
         self.ink = ink
         self.color = color
@@ -459,7 +462,10 @@ class Desktop:
         if act.verb == "find":
             return self.find(view, act.text)
         if act.verb == "go":
-            hwnd, _ = self.foreground()
+            url = checked_url(act.text, self.allowed_hosts)
+            hwnd, app = self.foreground()
+            if app not in BROWSERS:
+                raise Changed("The browser is no longer in front.")
 
             def _in_address_bar():
                 try:
@@ -480,7 +486,7 @@ class Desktop:
                 stop.wait(0.14)
                 if not _in_address_bar():
                     raise RuntimeError("Couldn't focus the browser's address bar. Try clicking it first.")
-            type_line(act.text, stop, hwnd)
+            type_line(url, stop, hwnd)
             stop.wait(0.06)
             press("enter")
             return ""

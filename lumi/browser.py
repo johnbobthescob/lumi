@@ -33,6 +33,7 @@ from PIL import Image
 from .devlane import DevLane
 from .fast import downscale
 from .lanes import PRIMARY
+from .navigation import checked_url
 from .providers import check
 from .workspace import View, Window, visibly_different
 
@@ -376,6 +377,8 @@ class BrowserWindows:
 class BrowserDesk:
     """The pilot's desk, backed by Lumi's browser instead of the whole screen."""
 
+    allowed_hosts = frozenset()
+
     def __init__(self, rect=None, browser=None, limit=1088, pointer=None, *, windows=None, lane=PRIMARY):
         self.windows = windows or BrowserWindows()
         self.lane = lane
@@ -489,6 +492,24 @@ class BrowserDesk:
             preview[1].errors = (report if since is None else dev.report())[:1600]
         return report
 
+    def _evaluate(self, expression, *, extract=False):
+        """Inspect the top frame in a clean JS world, bound to the origin checked before extraction."""
+        frame = self.browser.call("Page.getFrameTree").get("frameTree", {}).get("frame", {})
+        if not frame.get("id"):
+            raise RuntimeError("Cannot verify the current page.")
+        if extract:
+            url = checked_url(frame.get("url"), self.allowed_hosts, bare=False)
+            expression = f"location.origin === new URL({json.dumps(url)}).origin ? ({expression}) : null"
+        world = self.browser.call("Page.createIsolatedWorld", frameId=frame["id"], worldName="Lumi inspection")
+        if "executionContextId" not in world:
+            raise RuntimeError("Cannot inspect this page.")
+        result = self.browser.call("Runtime.evaluate", expression=expression, returnByValue=True,
+                                   contextId=world["executionContextId"])
+        value = result.get("result", {}).get("value")
+        if value is None:
+            raise RuntimeError("Cannot verify the current page.")
+        return value
+
     def extract(self, kind="images", limit=20):
         """Read images, links or readable text straight from the active browser tab via CDP."""
         kind = str(kind or "images").strip().casefold()
@@ -502,8 +523,7 @@ class BrowserDesk:
                 f" return {{title: document.title || '', url: location.href || '', text: text.slice(0, {cap})}};"
                 "})()"
             )
-            res = self.browser.call("Runtime.evaluate", expression=expr, returnByValue=True)
-            val = (res.get("result") or {}).get("value") or {}
+            val = self._evaluate(expr, extract=True)
             text = str(val.get("text") or "").strip()
             header = f"{val.get('title', '')} ({val.get('url', '')})".strip()
             return (header + "\n\n" + text).strip() if text else f"{header}\n(no readable text)"
@@ -533,8 +553,7 @@ class BrowserDesk:
                 " return out;"
                 "})()"
             )
-            res = self.browser.call("Runtime.evaluate", expression=expr, returnByValue=True)
-            rows = (res.get("result") or {}).get("value") or []
+            rows = self._evaluate(expr, extract=True)
             if not rows:
                 return "No content images found on this page."
             return "\n".join(
@@ -555,8 +574,7 @@ class BrowserDesk:
             " return out;"
             "})()"
         )
-        res = self.browser.call("Runtime.evaluate", expression=expr, returnByValue=True)
-        rows = (res.get("result") or {}).get("value") or []
+        rows = self._evaluate(expr, extract=True)
         if not rows:
             return "No links found on this page."
         return "\n".join(f"{i}. {r.get('text', '')} — {r.get('url', '')}" for i, r in enumerate(rows, 1))
@@ -620,7 +638,7 @@ class BrowserDesk:
             self.select(self.tab_list[act.number - 1], switch=True)
             return "now on that tab"
         if act.verb == "go":
-            url = act.text if "://" in act.text else "https://" + act.text
+            url = checked_url(act.text, self.allowed_hosts)
             reply = b.call("Page.navigate", url=url) or {}
             if reply.get("errorText"):
                 raise RuntimeError(f"Navigation failed ({reply['errorText']}).")

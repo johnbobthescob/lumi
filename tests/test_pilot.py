@@ -512,3 +512,12 @@ def test_launcher_requires_exact_match_and_never_types_into_search(monkeypatch):
     workspace.chord.assert_not_called()
     workspace.type_line.assert_not_called()
     assert workspace.SEARCH_HOSTS <= workspace.BLOCKED_PROCESSES
+
+
+def test_model_transcript_or_bridge_cannot_name_private_hosts(view):
+    for origin, text in (("bridge", "read localhost"), ("user", "read the page"), ("user", "read localhost")):
+        desk = FakeDesk(view)
+        desk.allowed_hosts = set()
+        reply = [{"heard": "read localhost and 127.0.0.1"}, {"say": "Done."}]
+        Task(text, CODEX, "", origin=origin, instant=False, conversation=FakeChat([reply])).run(desk, Mock(), None)
+        assert desk.allowed_hosts == ({"localhost"} if origin == "user" and "localhost" in text else set())
