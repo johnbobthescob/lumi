@@ -157,6 +157,9 @@ class FakeBrowser:
     def viewport(self):
         return 80, 80
 
+    def active_element(self):
+        return {}
+
 
 def test_target_ownership_across_tab_changes_closure_and_followups():
     windows = BrowserWindows()

@@ -18,6 +18,12 @@ class FakeBrowser:
     def __init__(self):
         self.calls = []
         self.node = ("button", {}, "Post")
+        self.backend_id = 1
+        self.focused = {
+            "url": "https://x.com/home", "tag": "input", "role": "", "type": "search",
+            "autocomplete": "", "label": "Search", "form": "", "password": False,
+            "dialog": False, "id": "q", "name": "q",
+        }
         self.tab_list = [{"id": "a", "title": "Home / X", "url": "https://x.com/home"}, {"id": "b", "title": "Docs", "url": "https://docs.rs"}]
 
     def start(self, rect, stop=None):
@@ -45,10 +51,22 @@ class FakeBrowser:
         self.calls.append((method, params))
         if method == "Page.getNavigationHistory":
             return {"currentIndex": 1, "entries": [{"id": 7}, {"id": 8}]}
+        if method == "Page.getFrameTree":
+            return {"frameTree": {"frame": {"id": "f1", "url": self.tab_list[0]["url"]}}}
+        if method == "Page.createIsolatedWorld":
+            return {"executionContextId": 9}
+        if method == "Runtime.evaluate":
+            return {"result": {"value": dict(self.focused)}}
         return {}
 
     def mouse(self, kind, x, y, button="none", clicks=0, **extra):
         self.calls.append((kind, round(x), round(y), button, clicks))
+
+    def target_at(self, x, y):
+        from lumi.browser import _target_info
+
+        tag, attrs, text = self.node
+        return _target_info(tag, attrs, text, backend_id=self.backend_id, frame_id="f1")
 
     def node_at(self, x, y):
         return self.node
@@ -210,3 +228,138 @@ def test_consent_is_scoped_by_workspace_and_provider(monkeypatch):
     owner.client = "Claude Code"
     assert not Drive.authorize_display(owner)
     assert sheet.call_count == 4
+
+
+def test_target_change_during_approval_refuses_browser_click(desk, monkeypatch):
+    from lumi.pilot import Changed
+
+    monkeypatch.setattr(desk, "settle", lambda *a: None)
+
+    class Chat:
+        primed = False
+
+        def __init__(self):
+            self.turns = [
+                '{"do":"click","x":100,"y":100}\n{"say":"Sent.","next":"done"}',
+                '{"say":"Stopped to recheck.","next":"answer"}',
+            ]
+            self.prompts = []
+
+        def ask(self, prompt, image, stop, audio=None, on_text=None):
+            self.prompts.append(prompt)
+            text = self.turns.pop(0)
+            on_text(text)
+            return text
+
+    desk.browser.node = ("button", {}, "Send")
+    reviews = []
+
+    def approve(view, act, target, reason):
+        reviews.append((target, reason))
+        desk.browser.node = ("button", {}, "Delete forever")
+        return True
+
+    chat = Chat()
+    result = Task("send it", CODEX, "terra", conversation=chat, instant=False).run(desk, lambda *a: None, approve)
+    assert len(reviews) == 1 and reviews[0][0] == "Send"
+    assert not any(c[0] == "mousePressed" for c in desk.browser.calls)
+    assert "target changed" in chat.prompts[1] and result.verb == "answer"
+
+    # A same-label swap (new DOM node) or navigation after identify is also refused.
+    stop = threading.Event()
+    view = desk.observe(stop)
+    act = parse_line({"do": "click", "x": 100, "y": 100}, view.image.size)
+    desk.browser.node = ("button", {}, "Next")
+    label = desk.identify(view, act, stop)
+    desk.browser.backend_id = 2
+    with pytest.raises(Changed):
+        desk.execute(view, act, label, stop)
+    label = desk.identify(view, act, stop)
+    desk.browser.tab_list[0]["url"] = "https://other.example/checkout"
+    with pytest.raises(Changed):
+        desk.execute(view, act, label, stop)
+
+
+@pytest.mark.parametrize("focused", [
+    {"tag": "input", "type": "password", "label": "Password"},
+    {"tag": "input", "type": "text", "autocomplete": "current-password", "label": "Passcode"},
+    {"tag": "input", "type": "text", "autocomplete": "new-password", "label": "Create secret"},
+])
+def test_browser_refuses_typing_into_focused_password_field(desk, focused):
+    desk.browser.focused.update(focused)
+    with pytest.raises(RuntimeError, match="password"):
+        act_on(desk, {"do": "type", "text": "hunter2"})
+    assert not any(c[0] == "Input.insertText" for c in desk.browser.calls)
+
+
+def test_browser_enter_on_pay_now_needs_review_while_search_typing_is_free(desk, monkeypatch):
+    from lumi.providers import Stopped
+
+    monkeypatch.setattr(desk, "reacted", lambda *a: True)
+    monkeypatch.setattr(desk, "settle", lambda *a: None)
+
+    class OneTurn:
+        primed = False
+
+        def __init__(self, reply):
+            self.reply = reply
+
+        def ask(self, prompt, image, stop, audio=None, on_text=None):
+            on_text(self.reply)
+            return self.reply
+
+    # Ordinary typing and Enter in a search box need no review prompt.
+    review = Mock(return_value=True)
+    res = Task(
+        "search rust", CODEX, "terra",
+        conversation=OneTurn('{"do":"type","text":"rust"}\n{"do":"key","keys":"enter"}\n{"say":"Searched.","next":"done"}'),
+        instant=False,
+    ).run(desk, lambda *a: None, review)
+    assert res.verb == "done"
+    review.assert_not_called()
+    assert ("Input.insertText", {"text": "rust"}) in desk.browser.calls
+
+    # Enter while focus is on a "Pay now" button requires explicit review.
+    desk.browser.calls.clear()
+    desk.browser.focused.update({"tag": "button", "type": "", "label": "Pay now", "form": ""})
+    decline = Mock(return_value=False)
+    with pytest.raises(Stopped):
+        Task(
+            "continue", CODEX, "terra",
+            conversation=OneTurn('{"do":"key","keys":"enter"}\n{"say":"Paid.","next":"done"}'),
+            instant=False,
+        ).run(desk, lambda *a: None, decline)
+    decline.assert_called_once()
+    assert "Pay now" in decline.call_args.args[3]
+    assert not any(c[0] == "Input.dispatchKeyEvent" for c in desk.browser.calls)
+
+    # Focus on an input inside a "Pay now" form: Enter requires review.
+    desk.browser.focused.update({"tag": "input", "type": "text", "label": "Promo code", "form": "Pay now"})
+    decline2 = Mock(return_value=False)
+    with pytest.raises(Stopped):
+        Task(
+            "apply", CODEX, "terra",
+            conversation=OneTurn('{"do":"key","keys":"enter"}\n{"say":"Done.","next":"done"}'),
+            instant=False,
+        ).run(desk, lambda *a: None, decline2)
+    decline2.assert_called_once()
+    assert "Pay now" in decline2.call_args.args[3]
+
+    # Focus shifting during a key sequence before Enter is refused before submitting.
+    from lumi.pilot import Changed
+
+    stop = threading.Event()
+    view = desk.observe(stop)
+    desk.browser.focused.update({"tag": "input", "type": "search", "label": "Search", "form": ""})
+    seq = parse_line({"do": "keys", "seq": ["tab", "enter"]}, view.image.size)
+    label = desk.identify(view, seq, stop)
+    real_press = desk.press
+
+    def shift_on_tab(combo):
+        real_press(combo)
+        if combo == "tab":
+            desk.browser.focused.update({"tag": "button", "type": "", "label": "Pay now"})
+
+    monkeypatch.setattr(desk, "press", shift_on_tab)
+    with pytest.raises(Changed):
+        desk.execute(view, seq, label, stop)

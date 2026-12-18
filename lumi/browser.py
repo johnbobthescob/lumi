@@ -34,6 +34,7 @@ from .devlane import DevLane
 from .fast import downscale
 from .lanes import PRIMARY
 from .navigation import checked_url
+from .pilot import Changed, submitting
 from .providers import check
 from .workspace import View, Window, visibly_different
 
@@ -47,6 +48,81 @@ NOTE = (
     "and windows and works at the same time: your pointer and keys reach only this window, so you never need "
     "keyboard focus and never wait for them. Keyboard games (2048 etc.) work here with keys."
 )
+
+
+_PASSWORD_AC = re.compile(r"\b(?:current-|new-)?password\b", re.IGNORECASE)
+_BROWSER_COMMANDS = frozenset({"ctrl+t", "ctrl+w", "alt+left", "alt+right", "f5", "ctrl+r", "ctrl+l"})
+_ACTIVE_ELEMENT_JS = (
+    r"(() => {"
+    r" let doc = document, el = doc.activeElement, depth = 0, dlg = false;"
+    r" const inDlg = n => Boolean(n && n.closest && n.closest('dialog,[role=\"dialog\"],[role=\"alertdialog\"]'));"
+    r" while (el && depth++ < 8) {"
+    r"  dlg = dlg || inDlg(el);"
+    r"  if (el.shadowRoot && el.shadowRoot.activeElement) { el = el.shadowRoot.activeElement; continue; }"
+    r"  if (/^i?frame$/i.test(el.tagName || '')) {"
+    r"   try { const sub = el.contentDocument; if (sub && sub.activeElement) { doc = sub; el = sub.activeElement; continue; } } catch (e) {}"
+    r"  }"
+    r"  break;"
+    r" }"
+    r" const norm = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 120);"
+    r" const attr = (n, k) => (n && n.getAttribute ? n.getAttribute(k) || '' : '');"
+    r" const join = xs => { const out = [], seen = []; for (const x of xs) { const c = norm(x), f = c.toLowerCase(); if (c && !seen.some(s => s === f || s.includes(f))) { seen.push(f); out.push(c); } } return out.join(' • ').slice(0, 120); };"
+    r" if (!el) return {url: location.href || '', tag: '', role: '', type: '', autocomplete: '', label: '', form: '', password: false, dialog: dlg, id: '', name: ''};"
+    r" dlg = dlg || inDlg(el);"
+    r" const tag = (el.tagName || '').toLowerCase();"
+    r" const type = (tag === 'input' ? (el.type || attr(el, 'type') || 'text') : '').toLowerCase();"
+    r" const ac = attr(el, 'autocomplete').toLowerCase();"
+    r" const role = attr(el, 'role').toLowerCase();"
+    r" const lby = (attr(el, 'aria-labelledby') || '').split(/\s+/).map(id => { const r = id && doc.getElementById(id); return r ? (r.innerText || r.textContent || '') : ''; }).join(' ');"
+    r" const lbs = el.labels ? Array.from(el.labels).map(l => l.innerText || l.textContent || '').join(' ') : '';"
+    r" const isBtn = tag === 'button' || role === 'button' || (tag === 'input' && /^(submit|button|reset|image)$/.test(type));"
+    r" const own = isBtn || tag === 'a' || /^(link|menuitem)$/.test(role) ? join([el.innerText || el.textContent, isBtn ? el.value : '']) : '';"
+    r" const label = join([attr(el, 'aria-label'), lby, lbs, own, attr(el, 'title'), attr(el, 'placeholder')]) || norm(attr(el, 'name'));"
+    r" const form = el.form || (el.closest && el.closest('form'));"
+    r" let formText = '';"
+    r" if (form) {"
+    r"  const btn = form.querySelector('button[type=\"submit\"],button:not([type]),input[type=\"submit\"],input[type=\"image\"]') || (form.id ? doc.querySelector('button[form=\"' + CSS.escape(form.id) + '\"],input[type=\"submit\"][form=\"' + CSS.escape(form.id) + '\"]') : null);"
+    r"  const s = btn ? join([attr(btn, 'aria-label'), btn.innerText || btn.textContent, btn.value, attr(btn, 'title')]) : '';"
+    r"  formText = join([attr(form, 'aria-label'), s]);"
+    r" }"
+    r" const pw = type === 'password' || /\b(?:current-|new-)?password\b/.test(ac);"
+    r" return {url: location.href || '', tag, role, type, autocomplete: ac, label, form: formText, password: pw, dialog: dlg, id: el.id || '', name: attr(el, 'name')};"
+    r"})()"
+)
+
+
+def _is_password_attrs(tag, attrs):
+    kind = (attrs.get("type") or "").strip().casefold()
+    ac = (attrs.get("autocomplete") or "").strip()
+    return (tag == "input" and kind == "password") or bool(_PASSWORD_AC.search(ac))
+
+
+def _target_info(tag, attrs, text, backend_id=None, frame_id=""):
+    tag = (tag or "").casefold()
+    attrs = attrs or {}
+    text = text or ""
+    return {
+        "tag": tag,
+        "role": (attrs.get("role") or "").strip().casefold(),
+        "type": (attrs.get("type") or "").strip().casefold() if tag == "input" else "",
+        "attrs": attrs,
+        "text": text,
+        "label": _join_labels(attrs.get("aria-label"), text, attrs.get("value"), attrs.get("title"), attrs.get("alt")),
+        "backend_id": backend_id,
+        "frame_id": frame_id,
+        "password": _is_password_attrs(tag, attrs),
+    }
+
+
+def _join_labels(*parts, sep=" • ", limit=120):
+    out, seen = [], set()
+    for part in parts:
+        clean = " ".join(str(part or "").split())
+        folded = clean.casefold()
+        if clean and folded not in seen and not any(folded in s for s in seen):
+            seen.add(folded)
+            out.append(clean)
+    return sep.join(out)[:limit]
 
 
 def executable():
@@ -307,13 +383,18 @@ class Browser:
     def mouse(self, kind, x, y, button="none", clicks=0, **extra):
         self.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button=button, clickCount=clicks, **extra)
 
-    def node_at(self, x, y):
-        """(tag, attributes, text) of the element at a viewport point, without page scripts."""
+    def page_url(self):
+        frame = (self.call("Page.getFrameTree") or {}).get("frameTree", {}).get("frame", {})
+        return frame.get("url") or ""
+
+    def target_at(self, x, y):
+        """Structured identity of the element at a viewport point, without page scripts."""
         try:
             found = self.call("DOM.getNodeForLocation", x=int(x), y=int(y), includeUserAgentShadowDOM=False)
-            node = self.call("DOM.describeNode", backendNodeId=found["backendNodeId"], depth=3)["node"]
-        except (RuntimeError, KeyError):
-            return "", {}, ""
+            backend_id = found["backendNodeId"]
+            node = self.call("DOM.describeNode", backendNodeId=backend_id, depth=3)["node"]
+        except (RuntimeError, KeyError, TypeError):
+            return _target_info("", {}, "")
         attrs = dict(zip(node.get("attributes", [])[::2], node.get("attributes", [])[1::2], strict=False))
         texts = []
 
@@ -324,7 +405,31 @@ class Browser:
                 walk(child)
 
         walk(node)
-        return node.get("localName", ""), attrs, " ".join(texts)[:120]
+        return _target_info(node.get("localName"), attrs, " ".join(texts)[:120], backend_id, found.get("frameId") or "")
+
+    def node_at(self, x, y):
+        """(tag, attributes, text) of the element at a viewport point, without page scripts."""
+        info = self.target_at(x, y)
+        return info["tag"], info["attrs"], info["text"]
+
+    def active_element(self):
+        """Inspect document.activeElement (including same-origin iframes) in an isolated world."""
+        frame = (self.call("Page.getFrameTree") or {}).get("frameTree", {}).get("frame", {})
+        if not frame.get("id"):
+            raise RuntimeError("Cannot verify the focused field.")
+        world = self.call("Page.createIsolatedWorld", frameId=frame["id"], worldName="Lumi inspection")
+        if "executionContextId" not in world:
+            raise RuntimeError("Cannot verify the focused field.")
+        result = self.call(
+            "Runtime.evaluate",
+            expression=_ACTIVE_ELEMENT_JS,
+            returnByValue=True,
+            contextId=world["executionContextId"],
+        )
+        value = result.get("result", {}).get("value")
+        if not isinstance(value, dict):
+            raise RuntimeError("Cannot verify the focused field.")  # noqa: TRY004 - CDP inspection failure
+        return value
 
 
 # Keys the browser itself handles (not the page): done with page commands.
@@ -388,6 +493,7 @@ class BrowserDesk:
         self.browser = browser
         self.limit = limit
         self.password_tabs = set()  # preserve the refusal when switching away and back
+        self._pending = None
 
     def __enter__(self):
         self.browser = self.windows.connect(self.browser, self.rect)
@@ -609,8 +715,111 @@ class BrowserDesk:
         view.note = NOTE
         return view
 
+    def _page_url(self):
+        if hasattr(self.browser, "page_url"):
+            url = self.browser.page_url()
+            if url:
+                return url
+        elif hasattr(self.browser, "call"):
+            frame = (self.browser.call("Page.getFrameTree") or {}).get("frameTree", {}).get("frame", {})
+            if frame.get("url"):
+                return frame["url"]
+        tabs = getattr(self.browser, "tabs", None)
+        target = getattr(self, "target", None)
+        if tabs and target:
+            here = next((t for t in tabs() if t.get("id") == target), None)
+            if here:
+                return here.get("url", "")
+        return ""
+
+    def _target_at(self, x, y):
+        if hasattr(self.browser, "target_at"):
+            return self.browser.target_at(x, y)
+        return _target_info(*self.browser.node_at(x, y))
+
+    def _active_element(self):
+        if hasattr(self.browser, "active_element"):
+            info = self.browser.active_element()
+        elif hasattr(self.browser, "call"):
+            info = Browser.active_element(self.browser)
+        else:
+            raise RuntimeError("Cannot verify the focused field.")
+        if not isinstance(info, dict):
+            raise RuntimeError("Cannot verify the focused field.")  # noqa: TRY004 - CDP inspection failure
+        tag = (info.get("tag") or "").casefold()
+        kind = (info.get("type") or "").casefold()
+        ac = (info.get("autocomplete") or "").casefold()
+        pw = bool(info.get("password")) or kind == "password" or bool(_PASSWORD_AC.search(ac))
+        return {
+            "url": info.get("url") or "",
+            "tag": tag,
+            "role": (info.get("role") or "").strip().casefold(),
+            "type": kind,
+            "autocomplete": ac,
+            "label": " ".join(str(info.get("label") or "").split())[:120],
+            "form": " ".join(str(info.get("form") or "").split())[:120],
+            "password": pw,
+            "dialog": bool(info.get("dialog")),
+            "id": str(info.get("id") or ""),
+            "name": str(info.get("name") or ""),
+        }
+
+    def _focus_label(self, info, *, submit=False):
+        if not info:
+            return ""
+        parts = []
+        if info["dialog"]:
+            parts.append("dialog")
+        if info["label"]:
+            parts.append(info["label"])
+        if submit and info["form"]:
+            parts.append(info["form"])
+        return _join_labels(*parts)
+
+    def _point_sig(self, view, act):
+        pts = []
+        for pt in (act.point, act.end):
+            if pt:
+                info = self._target_at(*view.position(pt))
+                pts.append((info["tag"], info["role"], info["type"], info["label"], info["backend_id"], info["frame_id"], info["password"]))
+        return getattr(self, "target", None), self._page_url(), tuple(pts)
+
+    def _focus_sig(self, info):
+        target = getattr(self, "target", None)
+        if not info:
+            return target, self._page_url(), None
+        return target, info["url"] or self._page_url(), (
+            info["tag"], info["role"], info["type"], info["id"], info["name"],
+            info["label"], info["form"], info["dialog"], info["password"],
+        )
+
+    def _verify_point(self, view, act, expected, pending):
+        cur = self._point_sig(view, act)
+        if pending is not None:
+            if cur != pending:
+                raise Changed("The target changed before clicking. Look again.")
+        elif expected:
+            label = " → ".join(p[3] for p in cur[2])
+            if label != expected:
+                raise Changed("The target changed before clicking. Look again.")
+
+    def _verify_focus(self, act, expected, pending):
+        info = self._active_element()
+        if act.verb == "type" and (getattr(self, "target", None) in self.password_tabs or (info and info["password"])):
+            if info and info["password"]:
+                self.password_tabs.add(getattr(self, "target", None))
+            raise RuntimeError("That's a password field. The user must type it themselves.")
+        cur = self._focus_sig(info)
+        if pending is not None:
+            if cur != pending:
+                raise Changed("The page or focused field changed before input. Look again.")
+        elif expected and self._focus_label(info, submit=submitting(act)) != expected:
+            raise Changed("The focused field changed before input. Look again.")
+        return cur
+
     def identify(self, view, act, stop):
         check(stop)
+        self._pending = None
         if act.verb == "open":
             raise RuntimeError("You're working in your own browser only. Use go for websites.")
         if act.verb in ("find", "draw"):
@@ -619,20 +828,37 @@ class BrowserDesk:
             if act.number > len(self.tab_list):
                 raise RuntimeError(f"There's no tab {act.number}. Look again.")
             return self.tab_list[act.number - 1].get("title", "")
-        if act.verb == "type" and self.target in self.password_tabs:
-            raise RuntimeError("That's a password field. The user must type it themselves.")
-        if act.point:
-            tag, attrs, text = self.browser.node_at(*view.position(act.point))
-            if tag == "input" and attrs.get("type", "").casefold() == "password":
+        if act.verb == "type":
+            if self.target in self.password_tabs:
+                raise RuntimeError("That's a password field. The user must type it themselves.")
+            info = self._active_element()
+            if info and info["password"]:
                 self.password_tabs.add(self.target)
-            else:
+                raise RuntimeError("That's a password field. The user must type it themselves.")
+            self._pending = (act, self._focus_sig(info))
+            return self._focus_label(info, submit=submitting(act))
+        if act.verb in ("key", "keys"):
+            if act.verb == "key" and act.text in _BROWSER_COMMANDS:
+                return ""
+            info = self._active_element()
+            self._pending = (act, self._focus_sig(info))
+            return self._focus_label(info, submit=submitting(act))
+        if act.point:
+            sig = self._point_sig(view, act)
+            pts = sig[2]
+            if pts and pts[0][6]:
+                self.password_tabs.add(self.target)
+            elif act.verb not in ("move", "scroll"):
                 self.password_tabs.discard(self.target)
-            label = attrs.get("aria-label") or attrs.get("title") or attrs.get("value") or attrs.get("alt") or text
-            return " ".join(label.split())[:120]
+            self._pending = (act, sig)
+            return " → ".join(p[3] for p in pts)
         return "Address bar" if act.verb == "go" else ""
 
     def execute(self, view, act, expected, stop):
         check(stop)
+        saved = getattr(self, "_pending", None)
+        self._pending = None
+        pending = saved[1] if saved and saved[0] == act else None
         b = self.browser
         if act.verb == "switch":
             self.select(self.tab_list[act.number - 1], switch=True)
@@ -645,15 +871,27 @@ class BrowserDesk:
             self.password_tabs.discard(self.target)
             return ""
         if act.verb == "type":
+            self._verify_focus(act, expected, pending)
             b.call("Input.insertText", text=act.text)
             return ""
         if act.verb in ("key", "keys"):
-            for i, combo in enumerate(act.text.split()):
+            combos = act.text.split()
+            focus_sig = None
+            if not (act.verb == "key" and act.text in _BROWSER_COMMANDS):
+                focus_sig = self._verify_focus(act, expected, pending)
+            for i, combo in enumerate(combos):
                 check(stop)
+                if (
+                    i > 0 and combo in ("enter", "ctrl+enter") and focus_sig is not None
+                    and self._focus_sig(self._active_element()) != focus_sig
+                ):
+                    raise Changed("Focus moved before submitting. Look again.")
                 self.press(combo)
-                if act.verb == "keys" and act.number and i < len(act.text.split()) - 1:
+                if act.verb == "keys" and act.number and i < len(combos) - 1:
                     stop.wait(act.number / 1000)
             return ""
+        if act.verb in ("click", "double", "right", "drag"):
+            self._verify_point(view, act, expected, pending)
         x, y = view.position(act.point)
         self.show_pointer(x, y, act.verb)
         self.glide_to(x, y, stop=stop)
