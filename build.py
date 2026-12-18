@@ -1,5 +1,7 @@
 """Build the portable Windows folder from a prepared virtual environment."""
 
+import argparse
+import hashlib
 import os
 import shutil
 import subprocess
@@ -9,9 +11,38 @@ from pathlib import Path
 import comtypes.client
 from PySide6.QtWidgets import QApplication
 
+from lumi import __version__
 from lumi.art import logo
 
+
+def release(dist):
+    compiler = shutil.which("ISCC.exe")
+    if not compiler:
+        for root in ("LOCALAPPDATA", "ProgramFiles(x86)", "ProgramFiles"):
+            folder = Path(os.environ[root])
+            if root == "LOCALAPPDATA":
+                folder /= "Programs"
+            candidate = folder / "Inno Setup 6/ISCC.exe"
+            if candidate.is_file():
+                compiler = str(candidate)
+                break
+    if not compiler:
+        raise SystemExit("Install Inno Setup 6 to build LumiSetup.exe.")
+    archive = Path(shutil.make_archive(str(dist / "Lumi-windows-x64"), "zip", dist, "Lumi"))
+    subprocess.run([compiler, "/Qp", f"/DAppVersion={__version__}", f"/DDistDir={dist}",
+                    "installer/lumi.iss"], check=True)
+    sums = []
+    for artifact in (archive, dist / "LumiSetup.exe"):
+        with artifact.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        sums.append(f"{digest}  {artifact.name}\n")
+    (dist / "SHA256SUMS.txt").write_text("".join(sums), encoding="ascii", newline="\n")
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--installer", action="store_true", help="also build the ZIP, setup and checksums")
+    args = parser.parse_args()
     os.chdir(Path(__file__).parent)
     dist = os.environ.get("LUMI_DIST", "dist")  # build beside a running copy if needed
     comtypes.client.GetModule("UIAutomationCore.dll")
@@ -74,4 +105,8 @@ if __name__ == "__main__":
         check=True,
     )
     shutil.copyfile("README.md", f"{dist}/Lumi/README.md")
+    shutil.copyfile("LICENSE", f"{dist}/Lumi/LICENSE")
+    Path(dist, "Lumi", "VERSION").write_text(__version__, encoding="ascii")
     print(Path(f"{dist}/Lumi/Lumi.exe").resolve())
+    if args.installer:
+        release(Path(dist).resolve())

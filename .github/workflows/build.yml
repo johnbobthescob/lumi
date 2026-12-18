@@ -24,18 +24,27 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Lint
         run: python -m ruff check --select F,I,E9 --exclude lumi/freefall lumi tests
-      - name: Test and build
-        run: python build.py
-      - name: Zip
+      - name: Ensure Inno Setup 6 is available
         shell: pwsh
-        run: Compress-Archive -Path dist/Lumi -DestinationPath Lumi-windows-x64.zip
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.7.3 --yes --no-progress
+          }
+      - name: Test and build
+        run: python build.py --installer
       - uses: actions/upload-artifact@v4
         with:
           name: Lumi-windows-x64
-          path: Lumi-windows-x64.zip
+          path: |
+            dist/Lumi-windows-x64.zip
+            dist/LumiSetup.exe
+            dist/SHA256SUMS.txt
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: Lumi-windows-x64.zip
+          files: |
+            dist/Lumi-windows-x64.zip
+            dist/LumiSetup.exe
+            dist/SHA256SUMS.txt
           generate_release_notes: true
