@@ -14,7 +14,7 @@ from array import array
 from .providers import check
 from .speech import listen
 
-LIVE = "Windfall live · on device (fastest)"
+LIVE = "Lumi live · on device (fastest)"
 DIRECT = "Codex • direct audio"
 WINDOWS = "Windows · on device"
 WISPR = "Wispr Flow · dictate into pill"

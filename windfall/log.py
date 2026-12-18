@@ -26,7 +26,7 @@ def setup(path=PATH):
         path.parent.mkdir(parents=True, exist_ok=True)
         handler = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
     except OSError:
-        return  # a read-only profile shouldn't stop Windfall from starting
+        return  # a read-only profile shouldn't stop Lumi from starting
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-5s %(threadName)s: %(message)s"))
     log.addHandler(handler)
     log.setLevel(logging.INFO)

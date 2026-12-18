@@ -1,7 +1,7 @@
 """Settings the assistant may change when the user asks ("make it red").
 
 Only what the user can change in Settings themselves, and never anything that
-would lock them out or widen what Windfall may do: no consent, no safety
+would lock them out or widen what Lumi may do: no consent, no safety
 rules, no accounts, and the activation shortcut can't be switched off.
 """
 
@@ -20,7 +20,7 @@ COLOURS = {
 }
 SCREEN_MODE = "Whole screen"
 BROWSER_MODE = "Its own browser"
-WORKSPACES = (SCREEN_MODE, BROWSER_MODE)
+WORKSPACES = (BROWSER_MODE, SCREEN_MODE)
 STANDARD_TRUST = "Standard"
 FULL_TRUST = "Full"
 TRUST_MODES = (STANDARD_TRUST, FULL_TRUST)
@@ -86,13 +86,13 @@ SETTINGS = {
     "opacity": (("transparency", "border opacity"), _opacity, "the border's opacity"),
     "corner": (("pill", "pill position", "position"), _pick({"Top middle": {"middle", "centre", "center", "webcam"}, "Top right": set(), "Top left": set(), "Bottom right": set(), "Bottom left": set()}), "where the pill sits"),
     "speak": (("speak replies", "talk back", "tts", "spoken replies"), _pick({talk.HIGHER: {"higher", "high", "on", "yes", "female"}, talk.LOWER: {"lower", "low", "deep", "male"}, talk.OFF: {"off", "no", "mute", "silent", "quiet"}}), "spoken replies"),
-    "screen": (("work on", "display", "monitor"), _pick({screens.MAIN: {"main", "laptop", "this", "primary", "first"}, screens.OTHER: {"other", "second", "tablet", "external", "pen display"}}), "which screen Windfall works on"),
-    "workspace": (("work in", "mode", "browser mode", "own browser", "own mouse", "own pointer", "own cursor"), _pick({SCREEN_MODE: {"screen", "desktop", "whole screen", "everything", "computer", "pc"}, BROWSER_MODE: {"browser", "own browser", "its own browser", "your browser", "your own browser", "brave", "own mouse", "own pointer", "own cursor", "alongside", "background"}}), "whether Windfall uses the whole screen or only its own browser"),
-    "voice": (("voice input", "microphone", "mic"), _pick({FLOW: {"wispr", "flow", "wispr flow"}, LIVE: {"on device", "local", "windfall live", "live"}, WINDOWS: {"windows"}, TEXT: {"keyboard", "keyboard only", "typing", "off"}}), "how Windfall hears you"),
+    "screen": (("work on", "display", "monitor"), _pick({screens.MAIN: {"main", "laptop", "this", "primary", "first"}, screens.OTHER: {"other", "second", "tablet", "external", "pen display"}}), "which screen Lumi works on"),
+    "workspace": (("work in", "mode", "browser mode", "own browser", "own mouse", "own pointer", "own cursor"), _pick({SCREEN_MODE: {"screen", "desktop", "whole screen", "everything", "computer", "pc"}, BROWSER_MODE: {"browser", "own browser", "its own browser", "your browser", "your own browser", "brave", "own mouse", "own pointer", "own cursor", "alongside", "background"}}), "whether Lumi uses the whole screen or only its own browser"),
+    "voice": (("voice input", "microphone", "mic"), _pick({FLOW: {"wispr", "flow", "wispr flow"}, LIVE: {"on device", "local", "lumi live", "windfall live", "live"}, WINDOWS: {"windows"}, TEXT: {"keyboard", "keyboard only", "typing", "off"}}), "how Lumi hears you"),
     "pause": (("pause before sending",), _pick({"Quick · 0.4 s": {"quick", "short", "fast"}, "Normal · 0.6 s": {"normal", "default"}, "Relaxed · 0.9 s": {"relaxed", "long", "slow"}}), "how long you can pause before it sends"),
     "speed": (("model speed",), _pick({"Auto": set(), "Standard": {"normal"}, "Fast": {"faster", "quick"}}), "the Codex speed tier"),
     "delivery": (("after speaking", "send", "sending"), _pick({"Auto-send": {"auto", "automatic", "auto send"}, "Review first": {"review", "check first", "confirm"}}), "whether requests send by themselves"),
-    "checkins": (("check ins", "check-ins", "checkin", "proactive", "heartbeat", "nudges"), _pick({heartbeat.HOURLY: {"hourly", "every hour", "on", "normal", "more", "more often"}, heartbeat.TWO_HOURS: {"two hours", "2 hours", "less", "less often", "fewer"}, heartbeat.SCHEDULED: {"scheduled", "only scheduled", "reminders only", "scheduled only"}, heartbeat.OFF: {"off", "never", "stop", "none", "no"}}), "how often Windfall checks in on its own"),
+    "checkins": (("check ins", "check-ins", "checkin", "proactive", "heartbeat", "nudges"), _pick({heartbeat.HOURLY: {"hourly", "every hour", "on", "normal", "more", "more often"}, heartbeat.TWO_HOURS: {"two hours", "2 hours", "less", "less often", "fewer"}, heartbeat.SCHEDULED: {"scheduled", "only scheduled", "reminders only", "scheduled only"}, heartbeat.OFF: {"off", "never", "stop", "none", "no"}}), "how often Lumi checks in on its own"),
     "shortcut": (("hotkey", "activation", "activate"), _pick({name: set() for name in SHORTCUT_NAMES}), "the activation shortcut"),
     "agentalerts": (("agent alerts", "coding agent alerts", "agent notifications"), _pick({"On": {"on", "yes"}, "Off": {"off", "no", "mute", "quiet"}}), "speaking when a coding agent finishes or is blocked, or CI finishes"),
 }
@@ -111,9 +111,9 @@ def resolve(name, value):
 
 def protocol_line():
     return (
-        '{"do":"setting","name":"color","value":"red"}   change one of YOUR OWN (Windfall\'s) settings when the user asks: '
+        '{"do":"setting","name":"color","value":"red"}   change one of YOUR OWN (Lumi\'s) settings when the user asks: '
         "color (any colour or #hex), border Glow|Fine|Corners|Off, opacity 10-100, corner (pill position), "
-        "speak (spoken replies) higher|lower|off, screen main|other, workspace screen|browser (browser = only your own Brave window, driven with your OWN pointer, so you work alongside the user without touching their mouse, keyboard or windows; screen = their real mouse, which pauses whenever they touch it. If the user asks you to use your own mouse/pointer/cursor or to work while they work, set workspace browser, never say you lack one), voice flow|live|windows|keyboard, "
+        "speak (spoken replies) higher|lower|off, screen main|other, workspace screen|browser (browser = only your own browser window, driven with your OWN pointer, so you work alongside the user without touching their mouse, keyboard or windows; screen = their real mouse, which pauses whenever they touch it. If the user asks you to use your own mouse/pointer/cursor or to work while they work, set workspace browser, never say you lack one), voice flow|live|windows|keyboard, "
         "pause quick|normal|relaxed, speed auto|standard|fast, delivery auto-send|review, "
         "checkins hourly|every 2 hours|scheduled only|off (how often you check in on your own), "
         "shortcut Shift + Caps Lock|Ctrl + Alt + K|Ctrl + Shift + Space|Alt + Space, "

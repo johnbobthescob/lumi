@@ -28,7 +28,7 @@ if __name__ == "__main__":
     else:
         print("cargo not found: building with Python input hooks and image processing")
     subprocess.run([sys.executable, "-m", "pytest", "-q"], check=True)
-    # A read-only copy of the source, so Windfall can answer questions about itself.
+    # A read-only copy of the source, so Lumi can answer questions about itself.
     source = Path("build/source")
     shutil.rmtree(source, ignore_errors=True)
     for path in [*Path("windfall").rglob("*"), Path("README.md")]:
@@ -36,7 +36,7 @@ if __name__ == "__main__":
             (source / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, source / path)
     app = QApplication([])
-    if not logo().pixmap(128, 128).save("Windfall.ico"):
+    if not logo().pixmap(128, 128).save("Lumi.ico"):
         raise RuntimeError("Could not save icon.")
     subprocess.run(
         [
@@ -49,9 +49,9 @@ if __name__ == "__main__":
             "--windowed",
             "--onedir",
             "--name",
-            "Windfall",
+            "Lumi",
             "--icon",
-            "Windfall.ico",
+            "Lumi.ico",
             "--collect-submodules",
             "comtypes.gen",
             "--collect-binaries",
@@ -73,5 +73,5 @@ if __name__ == "__main__":
         ],
         check=True,
     )
-    shutil.copyfile("README.md", f"{dist}/Windfall/README.md")
-    print(Path(f"{dist}/Windfall/Windfall.exe").resolve())
+    shutil.copyfile("README.md", f"{dist}/Lumi/README.md")
+    print(Path(f"{dist}/Lumi/Lumi.exe").resolve())

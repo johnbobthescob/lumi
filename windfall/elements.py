@@ -281,7 +281,7 @@ def _bounded(budget, fallback, fn, *args):
     if time.monotonic() >= wait_until or not _busy.acquire(blocking=False):
         return fallback
     if _thread is None or not _thread.is_alive():
-        _thread = threading.Thread(target=_worker, daemon=True, name="Windfall UIA")
+        _thread = threading.Thread(target=_worker, daemon=True, name="Lumi UIA")
         _thread.start()
     done = threading.Event()
     result = []
@@ -375,7 +375,7 @@ def _oneshot(fn, budget):
                 comtypes.CoUninitialize()
             done.set()
 
-    threading.Thread(target=run, daemon=True, name="Windfall press").start()
+    threading.Thread(target=run, daemon=True, name="Lumi press").start()
     finished = done.wait(budget)
     if not finished:
         with gate:

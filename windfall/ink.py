@@ -1,4 +1,4 @@
-"""Transient, capture-excluded annotations on the display Windfall works on."""
+"""Transient, capture-excluded annotations on the display Lumi works on."""
 
 import ctypes
 import math
@@ -95,7 +95,7 @@ def prepare(shapes: list[dict], screen: QRect, dpr: float) -> list[Shape]:
 
 
 def _screen_for(shapes):
-    """The screen holding the first shape (Windfall may work on a second display)."""
+    """The screen holding the first shape (Lumi may work on a second display)."""
     first = next((s for s in shapes if isinstance(s, dict) and _number(s.get("x")) and _number(s.get("y"))), None)
     if first:
         for screen in QApplication.screens():

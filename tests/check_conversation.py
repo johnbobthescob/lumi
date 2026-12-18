@@ -82,7 +82,7 @@ try:
     assert w.chat.thread_id == thread
     wait(lambda: len(count) == 3)
     assert "brave" in w.pill.entries[-1][1].lower()
-    assert w.pill.entries[-1][0] == "Windfall"
+    assert w.pill.entries[-1][0] == "Lumi"
     print("PASS", flush=True)
 finally:
     w.close()

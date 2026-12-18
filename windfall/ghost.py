@@ -1,6 +1,6 @@
 """The assistant's own pointer: a small cursor drawn where it acts.
 
-In browser mode Windfall clicks, types and scrolls through the browser's own
+In browser mode Lumi clicks, types and scrolls through the browser's own
 input pipeline, so your real pointer is never used. This overlay shows where
 the assistant is pointing instead. It never takes focus or clicks, and it is
 excluded from screen capture.

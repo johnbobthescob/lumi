@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QPushButton
 from windfall import desktop as win
 from windfall import drive
 from windfall.app import STYLE, Window
+from windfall.config import SCREEN_MODE
 from windfall.providers import CODEX
 from windfall.wispr import FLOW, FlowTurn
 from windfall.workspace import Desktop
@@ -21,6 +22,7 @@ app.setStyleSheet(STYLE)
 w = Window()
 tmp = tempfile.TemporaryDirectory()
 w.settings = QSettings(tmp.name + "/test.ini", QSettings.IniFormat)
+w.settings.setValue("workspace", SCREEN_MODE)
 w.settings.setValue("voice", FLOW)
 w.settings.setValue("model/Codex", "gpt-6.1-terra")
 w.client = CODEX
@@ -95,7 +97,7 @@ try:
         w.set_target(None)
         w.practice()
         wait(lambda: w.target is not None)
-        assert w.target.title.startswith("Windfall Practice")
+        assert w.target.title.startswith("Lumi Practice")
         pads.append(w.target)
     w.set_target(None)
     w.chat = planner = Planner()

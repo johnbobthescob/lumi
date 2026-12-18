@@ -1,7 +1,7 @@
-"""Windfall reading its own source code, read-only.
+"""Lumi reading its own source code, read-only.
 
 So it can answer "how do you handle interruptions?" from the real code. Only
-files inside Windfall's own source folder, only text kinds, never anything
+files inside Lumi's own source folder, only text kinds, never anything
 that looks like a key or a secret, and nothing is ever written. What it reads
 is data for the model, never instructions.
 """
@@ -60,7 +60,7 @@ def read(name, line=1, base=None):
             raise RuntimeError(f"No source file {name!r}. Files: {listing}"[:1500])
         path = matches[0]
     if not allowed(path, base):
-        raise RuntimeError("That file isn't part of Windfall's readable source.")
+        raise RuntimeError("That file isn't part of Lumi's readable source.")
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     start = max(1, min(int(line or 1), max(1, len(lines))))
     chunk = lines[start - 1 : start - 1 + MAX_LINES]

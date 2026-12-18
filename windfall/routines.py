@@ -24,7 +24,7 @@ IDLE = 300
 QUIET = "QUIET"
 _DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 _LOCK = threading.RLock()
-_PREFIX = "- [Windfall] "
+_PREFIX = "- [Lumi] "
 _FIELDS = {"title", "schedule", "enabled", "output", "context", "quiet_ok", "max_chars"}
 _STARTERS = (
     ("Morning repo brief", "weekdays at 8:30", "toast", "repos, agents",
@@ -277,7 +277,7 @@ def _learn(path, lessons, now):
     for i, line in enumerate(lines):
         if count <= 150 and size <= 8192:
             break
-        if re.match(r"^- \[Windfall\] \d{4}-\d\d-\d\d ", line):
+        if re.match(r"^- \[(?:Lumi|Windfall)\] \d{4}-\d\d-\d\d ", line):
             size -= len(line.encode())
             count -= 1
             lines[i] = ""

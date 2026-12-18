@@ -77,7 +77,7 @@ def safe_window(hwnd):
         raise Changed("That window closed.")
     pid = belongs(hwnd)
     if pid == os.getpid():
-        raise Changed("Windfall's own window is in the way.")
+        raise Changed("Lumi's own window is in the way.")
     path = process_path(pid)
     title = win.gui.GetWindowText(hwnd).strip()
     if (
@@ -97,7 +97,7 @@ def describe(hwnd):
         app, title = safe_window(hwnd)
         return f"{app} • {title}" if title else app
     except Changed:
-        return "Windfall (your assistant overlay)"
+        return "Lumi (your assistant overlay)"
     except (RuntimeError, win.gui.error):
         return "a protected window (do not interact with it)"
 
@@ -271,10 +271,10 @@ class Desktop:
         return list_windows(self.rect)
 
     def front(self, stop):
-        """Give keyboard focus back to the user's app if Windfall holds it.
+        """Give keyboard focus back to the user's app if Lumi holds it.
 
         The pill takes focus to receive voice dictation; keys sent then would
-        land in Windfall itself. EnumWindows runs front to back and skips our
+        land in Lumi itself. EnumWindows runs front to back and skips our
         own windows, so the first visible entry is the app the user was in.
         """
         hwnd = win.gui.GetForegroundWindow()
@@ -285,7 +285,7 @@ class Desktop:
             bring(target, stop)
 
     def working_window(self):
-        """The window Windfall works in: the one in front, or on a second
+        """The window Lumi works in: the one in front, or on a second
         display the topmost window there (the user may be busy on the main one)."""
         hwnd = win.gui.GetForegroundWindow()
         try:
@@ -299,7 +299,7 @@ class Desktop:
     def borrow(self, stop):
         """On a second display, take keyboard focus for a keyboard step.
 
-        Windows has one keyboard focus. Windfall only acts after you have left
+        Windows has one keyboard focus. Lumi only acts after you have left
         the keyboard and mouse alone for a moment, takes focus for the step,
         and gives it back right after (see give_back).
         """
@@ -642,11 +642,11 @@ class Desktop:
         return "unconfirmed: the app may still be opening"
 
     def arrived(self, hwnd, note):
-        """An app opened. On a second display, bring its window over to Windfall's screen."""
+        """An app opened. On a second display, bring its window over to Lumi's screen."""
         if not self.main:
             try:
                 if move_onto(hwnd, self.rect):
-                    note += " (moved onto Windfall's screen)"
+                    note += " (moved onto Lumi's screen)"
             except win.gui.error:
                 pass
         return note[:140]

@@ -163,7 +163,7 @@ FONT = "font-family:'Segoe UI Variable Text','Segoe UI';"
 class Shell(QFrame):
     """The pill's body, painted by hand so its edges stay smooth at any scaling:
     dark glass with a hairline that takes the accent while listening and
-    breathes while Windfall works."""
+    breathes while Lumi works."""
 
     def __init__(self, pill):
         super().__init__()
@@ -215,7 +215,7 @@ class Pill(QWidget):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.owner = owner
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setWindowTitle("Windfall • Session")
+        self.setWindowTitle("Lumi • Session")
         self.shell = Shell(self)
         self.active_screen = owner.screen()
         box(self, False, HALO).addWidget(self.shell)
@@ -223,7 +223,7 @@ class Pill(QWidget):
         top = box(None, False, 0, 7)
         self.mark = QLabel()
         self.mark.setFixedSize(20, 20)
-        self.mark.setAccessibleName("Windfall")
+        self.mark.setAccessibleName("Lumi")
         self.mark.setPixmap(badge(20, self.devicePixelRatioF()))
         top.addWidget(self.mark)
         self.wave = Wave()
@@ -244,7 +244,7 @@ class Pill(QWidget):
         self.expand = button("", self.fold, "down", "tool", "Expand or collapse")
         self.bar_controls = [
             self.expand,
-            button("", owner.to_launcher, "window", "tool", "Open Windfall and change window or mode"),
+            button("", owner.to_launcher, "window", "tool", "Open Lumi and change window or mode"),
             button("", owner.dismiss, "close", "tool", "End session"),
         ]
         for control in self.bar_controls:
@@ -265,7 +265,7 @@ class Pill(QWidget):
         self.chat.hide()
         layout.addWidget(self.chat)
         self.entry = QLineEdit()
-        self.entry.setAccessibleName("Windfall voice input")
+        self.entry.setAccessibleName("Lumi voice input")
         self.entry.setMaxLength(4000)
         self.entry.setPlaceholderText("Ask or give a task…")
         self.entry.returnPressed.connect(self.send)
@@ -528,7 +528,7 @@ class Pill(QWidget):
         self.chat.setHtml(
             "".join(
                 f"<p style='margin:0 0 9px 0'><span style='font-size:11px;font-weight:600;color:"
-                f"{accent if speaker == 'Windfall' else '#8495ad'}'>{escape(speaker)}</span><br>{escape(value)}</p>"
+                f"{accent if speaker == 'Lumi' else '#8495ad'}'>{escape(speaker)}</span><br>{escape(value)}</p>"
                 for speaker, value in self.entries
             )
         )
@@ -669,12 +669,12 @@ def preferences(w):
     fields["voice"].currentTextChanged.connect(describe)
     describe(fields["voice"].currentText())
     choice("Speak replies", "speak", SPEAK_CHOICES)
-    fields["speak"].setToolTip("Windfall says its replies aloud, on this PC. The mic waits until it finishes.")
+    fields["speak"].setToolTip("Lumi says its replies aloud, on this PC. The mic waits until it finishes.")
     choice("Work on", "screen", screens.CHOICES)
     choice("Work in", "workspace", WORKSPACES)
     fields["workspace"].setToolTip(
-        "Its own browser: Lumi opens a separate Brave (its own profile, log it into what it may use) "
-        "and works only there, without your mouse or keyboard. Whole screen: it uses your apps directly."
+        "Its own browser (default): Lumi uses a separate Brave, Chrome or Edge profile "
+        "without using your mouse or keyboard. Whole screen: Lumi controls your real mouse and keyboard."
     )
     choice("Trust mode", "trust", TRUST_MODES)
     fields["trust"].setToolTip(
@@ -684,7 +684,7 @@ def preferences(w):
 
     def place(text):
         fields["screen"].setToolTip(
-            "Windfall sees, clicks and opens apps on this screen. "
+            "Lumi sees, clicks and opens apps on this screen. "
             + ("Any second display works, including a pen display. " if text == screens.OTHER else "")
             + screens.describe(text)
         )
@@ -753,14 +753,14 @@ def preferences(w):
 
     d.body.addWidget(button("Save settings", save, "", "primary"))
     personal = box(None)
-    personal.addWidget(button("Your notes", lambda: edit_notes(d), "", tip="Rules Windfall follows, everywhere or in one app"), 1)
-    personal.addWidget(button("Memory and check-ins", lambda: edit_memory(d, s), "", tip="What Windfall knows about you, and when it speaks up on its own"), 1)
+    personal.addWidget(button("Your notes", lambda: edit_notes(d), "", tip="Rules Lumi follows, everywhere or in one app"), 1)
+    personal.addWidget(button("Memory and check-ins", lambda: edit_memory(d, s), "", tip="What Lumi knows about you, and when it speaks up on its own"), 1)
     d.body.addLayout(personal)
     if hasattr(w, "open_view"):
         extra = box(None)
-        extra.addWidget(button("What it knows", lambda: (d.reject(), w.open_view("knowledge")), "", tip="The knowledge folder Windfall builds from your days"), 1)
-        extra.addWidget(button("Routines", lambda: (d.reject(), w.open_routines()), "", tip="Markdown routines Windfall runs on a schedule"), 1)
-        extra.addWidget(button("Test & repair", lambda: (d.reject(), w.show_doctor()), "", tip="Check every part of Windfall and fix what it can"), 1)
+        extra.addWidget(button("What it knows", lambda: (d.reject(), w.open_view("knowledge")), "", tip="The knowledge folder Lumi builds from your days"), 1)
+        extra.addWidget(button("Routines", lambda: (d.reject(), w.open_routines()), "", tip="Markdown routines Lumi runs on a schedule"), 1)
+        extra.addWidget(button("Test & repair", lambda: (d.reject(), w.show_doctor()), "", tip="Check every part of Lumi and fix what it can"), 1)
         d.body.addLayout(extra)
     d.body.addWidget(button("Models and accounts", lambda: (d.reject(), w.connections()), "cpu"))
     d.exec()
@@ -769,7 +769,7 @@ def preferences(w):
 def edit_notes(parent):
     """A plain editor for notes.txt: "App: note" per line, "Everywhere:" for all apps."""
     d = Sheet(parent, "Your notes")
-    d.info("Windfall follows these. One per line: an app, a colon, the note. "
+    d.info("Lumi follows these. One per line: an app, a colon, the note. "
            "“Everywhere:” applies in every app. You can also just say “remember that in Discord I never use emojis”.")
     editor = QPlainTextEdit()
     editor.setPlainText(notes.read() or notes.HEADER + "Everywhere: \n")
@@ -791,7 +791,7 @@ def edit_notes(parent):
 
 
 def edit_memory(parent, settings):
-    """memory/me.md, what Windfall has learned about the user, and how often it checks in."""
+    """memory/me.md, what Lumi has learned about the user, and how often it checks in."""
     d = Sheet(parent, "Memory and check-ins")
     d.setStyleSheet(
         "QComboBox {background:#203048; padding:6px; border:1px solid #3e5169; border-radius:7px;} QComboBox QAbstractItemView {background:#152338; selection-background-color:#31536a;}"
@@ -803,12 +803,12 @@ def edit_memory(parent, settings):
     often.addItems(list(heartbeat.CHOICES))
     often.setCurrentText(settings.value("checkins", heartbeat.SCHEDULED))
     often.setToolTip(
-        "How often Windfall glances at which app you're in and speaks up if something's worth a word. "
+        "How often Lumi glances at which app you're in and speaks up if something's worth a word. "
         "It stays quiet when you're away, fullscreen, presenting or in a meeting. Scheduled check-ins always run."
     )
     line.addWidget(often)
     d.body.addLayout(line)
-    d.info("What Windfall knows about you. It reads this at the start of every chat and, while idle, "
+    d.info("What Lumi knows about you. It reads this at the start of every chat and, while idle, "
            "adds what it learns from each day's requests. Edit or delete anything.")
     editor = QPlainTextEdit()
     editor.setPlainText(memory.read_me() or memory.HEADER)
@@ -846,7 +846,7 @@ def edit_memory(parent, settings):
 def edit_watch(parent):
     """A plain editor for memory/watch.md, what check-ins look out for."""
     d = Sheet(parent, "What to keep an eye on")
-    d.info("Windfall checks in now and then and stays quiet unless one of these is worth a word. "
+    d.info("Lumi checks in now and then and stays quiet unless one of these is worth a word. "
            "Add a time for a scheduled check-in: “08:30 every day: …” or “2026-12-24 09:00: …”. "
            "You can also just say “remind me at 5 to stretch”.")
     editor = QPlainTextEdit()

@@ -12,6 +12,8 @@
 
 <p align="center"><b>Your voice-first AI partner on Windows — weaving your browser, desktop, and coding agents together like threads on a loom.</b></p>
 
+**Download** [Lumi-windows-x64.zip](https://github.com/johnbobthescob/lumi/releases/latest), unzip it, and run `Lumi.exe`. You’ll still need to sign in to Codex CLI or Claude Code.
+
 > **Why "Lumi"?** From *loom* — weaving multiple threads into finished fabric. Lumi sits on top of the tools and AI subscriptions you already have (Codex, Claude Code, and your own browser), turning voice commands into parallel browser threads, rapid research, and finished builds while you keep working.
 
 Press **Shift + Caps Lock**, say what you want (*"build me a snake game"*, *"grab the top 14 saved images from this page"*, *"check what my coding agents are doing"*), and Lumi routes it to the smartest tool for the job — without hijacking your mouse or making you manage extra API keys.
@@ -28,7 +30,7 @@ Press **Shift + Caps Lock**, say what you want (*"build me a snake game"*, *"gra
 
 - **Voice-first, on-device by default.** Built-in streaming speech recognition ([sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) + NVIDIA Parakeet TDT 110M) runs locally in ~0.1–0.2 s with zero third-party app required — audio never leaves your PC. Type in the pill whenever you can't speak, or optionally switch to Wispr Flow, Windows Speech, or Codex direct audio.
 - **Speaks back.** Fast on-device voice replies (Supertonic) that cut off automatically the moment you interrupt or give a new command.
-- **Works alongside you in parallel browser threads (Blue & Orange).** In **Its own browser** mode, Lumi drives isolated Brave windows over Chrome DevTools with its own drawn cursor — leaving your mouse, keyboard, and active windows 100% free.
+- **Works alongside you in parallel browser threads (Blue & Orange).** In **Its own browser** mode (the default), Lumi drives isolated Brave, Chrome, or Edge windows with its own cursor. If you select **Settings → Work in → Whole screen**, Lumi controls your real mouse and keyboard.
 - **Fast browser `extract` & batch `download` (no blind pixel-clicking).** Instead of burning dozens of screenshots clicking images or scrolling feeds one by one, Lumi can read page text, links, and image URLs straight from its browser tab and batch-download up to 25 public files into `Downloads\Lumi\` in seconds.
 - **Hands coding jobs to real coding agents.** Say *"build me a..."* and Lumi delegates to Codex or Claude Code in `%USERPROFILE%\Windfall Projects\<project>`, watches progress on its live coding-agent board, and opens the finished preview when it's ready.
 - **Live coding-agent board & MCP server.** Connect Claude Code and Codex hooks so Lumi announces when a session finishes or needs your input, and expose Lumi as an MCP server (`start.py --mcp`) so your coding agents can hand browser work back to Lumi.
@@ -59,7 +61,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe start.py
 ```
 
-Or build a portable Windows executable (`dist\Windfall`):
+Or build a portable Windows executable (`dist\Lumi`):
 
 ```powershell
 .\.venv\Scripts\python.exe build.py
@@ -105,7 +107,7 @@ Lumi separates the **open-source core** from your **private personality & goals*
                                           │ streams one JSON action per line
                                           ▼
   ┌─────────────────────────────────────────────────────────────────────┐
-  │ • Own Brave browser (CDP): clicks, typing, extract DOM, batch download│
+  │ • Own browser (CDP): clicks, typing, DOM extraction, batch downloads │
   │ • Desktop mode (UIA + SendInput): real apps + second screen          │
   │ • Coding-agent handoffs (build.py), agent board & MCP server         │
   └─────────────────────────────────────────────────────────────────────┘
@@ -113,7 +115,7 @@ Lumi separates the **open-source core** from your **private personality & goals*
 
 Key modules in `windfall/` (internal package kept stable for compatibility):
 - **`pilot.py`** — streaming JSON action protocol, token-efficient loop, safety & trust checks
-- **`browser.py`**, **`ghost.py`**, **`lanes.py`** — isolated Brave browser lanes (Blue & Orange), CDP `extract`, and parallel `download_urls`
+- **`browser.py`**, **`ghost.py`**, **`lanes.py`** — isolated browser lanes (Blue & Orange), CDP `extract`, and parallel `download_urls`
 - **`codex.py`**, **`providers.py`** — ephemeral local `codex app-server` & Claude CLI drivers with 8-turn screenshot refresh and effort scaling
 - **`soul.py`**, **`memory.py`**, **`notes.py`** — gitignored `SOUL.md` / `USER.md` personality loader, daily notes, and per-app rules
 - **`listen.py`**, **`talk.py`**, **`wispr.py`** — on-device streaming speech recognition (Parakeet), Supertonic voice replies, and optional Wispr Flow bridge

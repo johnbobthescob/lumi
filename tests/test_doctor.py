@@ -238,7 +238,7 @@ def test_uia_scoped_to_marker(monkeypatch, case):
     clicked = threading.Event()
     invoke = Mock()
     invoke.Invoke.side_effect = clicked.set
-    field = Mock(CurrentValue="Windfall" if case != "wrong value" else "")
+    field = Mock(CurrentValue="Lumi" if case != "wrong value" else "")
     nodes = {"token": case != "missing", "Test token": invoke, "Field token": field}
     root = Mock()
     root.FindFirst.side_effect = lambda scope, key: nodes[key]
@@ -263,4 +263,4 @@ def test_uia_scoped_to_marker(monkeypatch, case):
         field.SetValue.assert_not_called()
     else:
         invoke.Invoke.assert_called_once_with()
-        field.SetValue.assert_called_once_with("Windfall")
+        field.SetValue.assert_called_once_with("Lumi")

@@ -123,7 +123,7 @@ def _source(data):
     if data.get("originator") == "windfall" or re.fullmatch(
         r"windfall-(?:chat-)?[a-z0-9_]{8}", folder
     ):
-        return "Windfall"
+        return "Lumi"
     return "Other" if folder or data.get("originator") else "Unknown"
 
 
@@ -308,7 +308,7 @@ class Meter:
             now = time.time()
         cutoff = now - WEEK
         for stamp, thread, model, total, last in pending:
-            session = self._threads.setdefault(thread, _Session(source="Windfall"))
+            session = self._threads.setdefault(thread, _Session(source="Lumi"))
             session.model = model
             session.record(stamp, cutoff, total, last)
         roots = (

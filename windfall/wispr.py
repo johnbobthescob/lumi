@@ -166,7 +166,7 @@ class Pause:
 class FlowTurn:
     """One hands-free utterance through the installed Flow app.
 
-    Flow records the mic itself; Windfall only listens locally for the pause,
+    Flow records the mic itself; Lumi only listens locally for the pause,
     stops Flow, and reads the transcript from the paste into the pill or from
     Flow's local history, whichever arrives first.
     """
@@ -244,7 +244,7 @@ class FlowTurn:
                         self.owned = False
                         break
                     data, _ = mic.read(320)
-                    # Flow receives the audio itself. Windfall discards these frames after VAD.
+                    # Flow receives the audio itself. Lumi discards these frames after VAD.
                     was = pause.active
                     ended = pause.feed(vad.is_speech(bytes(data), 16000))
                     if pause.active and not was and self.on_voice:
@@ -365,8 +365,8 @@ def stream(stop, report):
                             "type": "auth",
                             "access_token": token,
                             "context": {
-                                "app": {"name": "Windfall", "type": "ai"},
-                                "dictionary_context": ["Brave", "Windfall"],
+                                "app": {"name": "Lumi", "type": "ai"},
+                                "dictionary_context": ["Brave", "Lumi"],
                             },
                         }
                     )

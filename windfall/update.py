@@ -1,4 +1,4 @@
-"""Tell the user when a newer Windfall release is on GitHub. Never installs anything by itself.
+"""Tell the user when a newer Lumi release is on GitHub. Never installs anything by itself.
 
 The check is an anonymous GET of the public releases API; it sends nothing but
 the app's name and version in the User-Agent.
@@ -10,7 +10,7 @@ import urllib.request
 
 from . import __version__
 
-REPO = "johnbobthescob/windfall"
+REPO = "johnbobthescob/lumi"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 
 
@@ -21,7 +21,7 @@ def version(tag):
 def latest(timeout=8):
     """Return (tag, page url) of the newest release, or None."""
     request = urllib.request.Request(
-        API, headers={"Accept": "application/vnd.github+json", "User-Agent": f"Windfall/{__version__}"}
+        API, headers={"Accept": "application/vnd.github+json", "User-Agent": f"Lumi/{__version__}"}
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:

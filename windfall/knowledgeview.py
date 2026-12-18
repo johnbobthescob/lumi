@@ -16,7 +16,7 @@ class KnowledgeView(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Windfall · Knowledge")
+        self.setWindowTitle("Lumi · Knowledge")
         self.resize(820, 540)
         self.setStyleSheet(STYLE + """
             QListWidget,QPlainTextEdit {background:#151f30; border:1px solid #32425c;

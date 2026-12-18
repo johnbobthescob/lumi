@@ -251,7 +251,7 @@ class Builder:
     def __init__(self, board, finished, *, root=None, runner=run, timeout=1200):
         self.board, self.finished = board, finished
         self.root, self.runner, self.timeout = root, runner, timeout
-        self._pool = ThreadPoolExecutor(2, thread_name_prefix="Windfall build")
+        self._pool = ThreadPoolExecutor(2, thread_name_prefix="Lumi build")
         self._lock = threading.Lock()
         self._jobs = {}
         self._closed = False
@@ -272,7 +272,7 @@ class Builder:
             raise ValueError(f"Your {CLIENTS[agent]} plan limit is used up. Try again after it resets.")
         with self._lock:
             if self._closed:
-                raise ValueError("Windfall is closing.")
+                raise ValueError("Lumi is closing.")
             if not name:
                 name = next((j.project for j in reversed(self._jobs.values()) if j.lane == lane), "")
             project = slug(name)

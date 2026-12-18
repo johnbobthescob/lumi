@@ -1,4 +1,4 @@
-"""Windfall changing its own settings when asked. No GUI, input or network."""
+"""Lumi changing its own settings when asked. No GUI, input or network."""
 
 import json
 import threading
@@ -39,7 +39,7 @@ def test_spoken_requests_map_to_settings(name, value, expected):
 @pytest.mark.parametrize(
     ("name", "value"),
     [
-        ("desktop_consent", "true"),  # never widen what Windfall may do
+        ("desktop_consent", "true"),  # never widen what Lumi may do
         ("client", "OpenAI"),
         ("shortcut", "Off"),  # never lock the user out
         ("color", "banana"),

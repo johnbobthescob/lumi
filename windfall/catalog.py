@@ -43,7 +43,7 @@ def models():
 
         try:
             rpc(
-                1, "initialize", {"clientInfo": {"name": "windfall", "title": "Windfall", "version": "0.2.0"}}
+                1, "initialize", {"clientInfo": {"name": "windfall", "title": "Lumi", "version": "0.2.0"}}
             )
             send(method="initialized")
             result = []

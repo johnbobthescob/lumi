@@ -40,7 +40,7 @@ def executable(client):
         if extra.is_file():
             path = str(extra)
     if not path:
-        raise RuntimeError(f"Install the official {client} CLI, then restart Windfall.")
+        raise RuntimeError(f"Install the official {client} CLI, then restart Lumi.")
     return path
 
 

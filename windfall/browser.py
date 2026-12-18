@@ -1,4 +1,4 @@
-"""Windfall's own browser, on its own profile, driven over the DevTools connection.
+"""Lumi's own browser, on its own profile, driven over the DevTools connection.
 
 The assistant works in a dedicated browser window (on the screen it works on)
 while you keep using your PC. Clicks, typing and scrolling go straight into
@@ -61,11 +61,11 @@ def executable():
             path = Path(root) / name
             if root and path.is_file():
                 return str(path)
-    raise RuntimeError("Windfall's browser needs Brave, Chrome or Edge installed.")
+    raise RuntimeError("Lumi's browser needs Brave, Chrome or Edge installed.")
 
 
 class Browser:
-    """One browser process on Windfall's profile, and a connection to one tab."""
+    """One browser process on Lumi's profile, and a connection to one tab."""
 
     def __init__(self, exe=None, profile=PROFILE, *, dev_origins=()):
         self.dev_origins = tuple(dev_origins)
@@ -100,7 +100,7 @@ class Browser:
             return body.decode("utf-8", "replace")  # /json/activate and /json/close answer in plain text
 
     def start(self, rect=None, stop=None):
-        """Reuse Windfall's browser if it's open, else start it (on `rect`, physical pixels)."""
+        """Reuse Lumi's browser if it's open, else start it (on `rect`, physical pixels)."""
         marker = self.profile / "DevToolsActivePort"
         if not self.alive() and marker.exists():
             try:
@@ -163,10 +163,10 @@ class Browser:
             if self.proc.poll() is not None and time.monotonic() - began > 1.5:
                 break
             time.sleep(0.1)
-        raise RuntimeError("Windfall's browser didn't start. Close it and try again.")
+        raise RuntimeError("Lumi's browser didn't start. Close it and try again.")
 
     def place(self, rect):
-        """Maximise the browser window on Windfall's screen."""
+        """Maximise the browser window on Lumi's screen."""
         import win32gui
         import win32process
 
@@ -265,7 +265,7 @@ class Browser:
         from websockets.exceptions import WebSocketException
 
         if self.ws is None:
-            raise RuntimeError("Windfall's browser tab isn't connected. Look again.")
+            raise RuntimeError("Lumi's browser tab isn't connected. Look again.")
         ident = next(self.ids)
         deadline = time.monotonic() + timeout
         try:
@@ -374,7 +374,7 @@ class BrowserWindows:
 
 
 class BrowserDesk:
-    """The pilot's desk, backed by Windfall's browser instead of the whole screen."""
+    """The pilot's desk, backed by Lumi's browser instead of the whole screen."""
 
     def __init__(self, rect=None, browser=None, limit=1088, pointer=None, *, windows=None, lane=PRIMARY):
         self.windows = windows or BrowserWindows()
@@ -562,7 +562,7 @@ class BrowserDesk:
         return "\n".join(f"{i}. {r.get('text', '')} — {r.get('url', '')}" for i, r in enumerate(rows, 1))
 
     def touched(self):
-        return False  # you using your own PC never pauses work in Windfall's browser
+        return False  # you using your own PC never pauses work in Lumi's browser
 
     def frame(self):
         image = self.browser.screenshot()
@@ -586,7 +586,7 @@ class BrowserDesk:
         width, height = self.viewport = self.browser.viewport()
         windows = {i: Window(0, 0, (t.get("title") or t.get("url", ""))[:90]) for i, t in enumerate(tabs[:24], 1)}
         self.tab_list = tabs[:24]
-        title = f"Windfall's browser • {here.get('title', '')} • {here.get('url', '')}"[:300]
+        title = f"Lumi's browser • {here.get('title', '')} • {here.get('url', '')}"[:300]
         view = View(image, (0, 0, int(width), int(height)), 0, title, {}, windows)
         view.note = NOTE
         return view
@@ -596,7 +596,7 @@ class BrowserDesk:
         if act.verb == "open":
             raise RuntimeError("You're working in your own browser only. Use go for websites.")
         if act.verb in ("find", "draw"):
-            raise RuntimeError(f"{act.verb} isn't available in Windfall's browser.")
+            raise RuntimeError(f"{act.verb} isn't available in Lumi's browser.")
         if act.verb == "switch":
             if act.number > len(self.tab_list):
                 raise RuntimeError(f"There's no tab {act.number}. Look again.")

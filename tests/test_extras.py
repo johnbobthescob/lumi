@@ -34,7 +34,7 @@ def test_focused_repo_uses_whole_name(monkeypatch, tmp_path):
 def test_notify_respects_speech_opt_in(owner):
     owner.say_extra = Mock()
     owner._bridge_notify("Quiet", False)
-    owner.tray.showMessage.assert_called_once_with("Windfall", "Quiet")
+    owner.tray.showMessage.assert_called_once_with("Lumi", "Quiet")
     owner.say_extra.assert_not_called()
     owner._bridge_notify("Read this", True)
     owner.say_extra.assert_called_once_with("Read this")
@@ -64,10 +64,18 @@ def test_busy_lane_is_not_replaced(owner):
     assert tasks.next_for("Blue") == row
 
 
+def test_bridge_refuses_saved_whole_screen_mode(owner):
+    owner.settings.value.side_effect = {"workspace": config.SCREEN_MODE}.get
+    owner._bridge_set = Mock()
+    owner.run_bridge_task("one", "Review")
+    owner.start_drive.assert_not_called()
+    assert owner._bridge_set.call_args.kwargs["status"] == "failed"
+
+
 def test_bridge_cancelled_before_and_after_start(owner):
     owner.bridge_jobs = {"one": {}, "two": {}}
     owner.bridge_lock = threading.Lock()
-    owner.settings.value.return_value = config.BROWSER_MODE
+    owner.settings.value.side_effect = {}.get
     owner.run_bridge_task("one", "Review")
     assert owner.bridge_result("one")["status"] == "cancelled"
     owner.driving = object()

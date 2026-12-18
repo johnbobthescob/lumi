@@ -1,6 +1,6 @@
-"""Which display Windfall works on.
+"""Which display Lumi works on.
 
-With a second display (a monitor, or a pen display over HDMI) Windfall can
+With a second display (a monitor, or a pen display over HDMI) Lumi can
 work there while you keep the main one. "Other screen" falls back to the main
 screen whenever only one display is connected.
 """
@@ -43,7 +43,7 @@ def describe(choice):
     """A short label for the settings sheet."""
     found = monitors()
     if choice == OTHER and len(found) < 2:
-        return "Only one screen is connected, so Windfall uses the main one for now."
+        return "Only one screen is connected, so Lumi uses the main one for now."
     _, (l, t, r, b) = pick(choice, found)
     return f"{r - l}×{b - t}"
 

@@ -17,7 +17,7 @@ STOP_WORDS = {"stop", "stop it", "stop that", "cancel", "cancel that", "never mi
               "stop listening", "end session", "that's enough", "enough"}
 STOP_TAILS = {
     "now", "please", "it", "that", "this", "everything", "all", "working", "talking",
-    "listening", "windfall", "right now", "it now", "that now", "everything now",
+    "listening", "lumi", "windfall", "right now", "it now", "that now", "everything now",
     "doing that", "blue", "orange", "both",
 }
 

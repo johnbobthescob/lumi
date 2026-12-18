@@ -1,14 +1,14 @@
 """Spoken replies, on device.
 
-Supertonic (MIT, via sherpa-onnx) reads Windfall's short replies aloud. On an
+Supertonic (MIT, via sherpa-onnx) reads Lumi's short replies aloud. On an
 i7-8665U with two threads it needs 0.12 s for a short reply and 0.3 s for a
 six-second sentence, so speech starts almost as soon as the reply arrives.
 Longer replies are spoken sentence by sentence: the next one is generated
 while the current one plays. (Pocket TTS was tried and was 5x slower; the
 espeak-based voices don't work in this sherpa-onnx build.)
 
-The microphone waits while Windfall speaks (see busy()), so hands-free
-dictation never transcribes Windfall's own voice.
+The microphone waits while Lumi speaks (see busy()), so hands-free
+dictation never transcribes Lumi's own voice.
 """
 
 import re
@@ -60,7 +60,7 @@ def prepare():
     with _lock:
         if ready() or (_download and _download[0].is_alive()):
             return
-        thread = threading.Thread(target=_fetch, daemon=True, name="Windfall voice download")
+        thread = threading.Thread(target=_fetch, daemon=True, name="Lumi voice download")
         _download[:] = [thread]
         thread.start()
 
@@ -105,7 +105,7 @@ def warm():
             pass
 
     if ready():
-        threading.Thread(target=run, daemon=True, name="Windfall voice warm-up").start()
+        threading.Thread(target=run, daemon=True, name="Lumi voice warm-up").start()
 
 
 def _config(sid):
@@ -165,7 +165,7 @@ def say(text, choice, lane=None):
         return False
     stop = threading.Event()
     sid = VOICES[choice] + LANE_VOICE.get(lane, 0)
-    thread = threading.Thread(target=_speak, args=(text, sid, stop), daemon=True, name="Windfall speech")
+    thread = threading.Thread(target=_speak, args=(text, sid, stop), daemon=True, name="Lumi speech")
     with _lock:
         old = _current["stop"]
         if old:
@@ -183,7 +183,7 @@ _spoken = []  # (time, words) of recent replies, to recognise our own voice comi
 
 
 def private_output():
-    """True when replies play in headphones, so the mic can stay open while Windfall talks."""
+    """True when replies play in headphones, so the mic can stay open while Lumi talks."""
     try:
         import sounddevice as sd
 
@@ -197,7 +197,7 @@ def _words(text):
 
 
 def is_echo(heard, window=20.0):
-    """True when a transcript is mostly words Windfall itself just said."""
+    """True when a transcript is mostly words Lumi itself just said."""
     words = _words(heard)
     if len(words) < 2:
         return False

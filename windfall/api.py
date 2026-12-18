@@ -36,12 +36,12 @@ def header_path():
 def settings():
     data = json.loads((folder() / "api.json").read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError("Invalid Windfall settings")  # noqa: TRY004
+        raise ValueError("Invalid Lumi settings")  # noqa: TRY004
     port, token = data.get("port"), data.get("token")
     if type(port) is not int or not 0 < port <= 65535:
-        raise ValueError("Invalid Windfall port")
+        raise ValueError("Invalid Lumi port")
     if not isinstance(token, str) or len(token) < 32 or not token.isascii() or not token.isalnum():
-        raise ValueError("Invalid Windfall token")
+        raise ValueError("Invalid Lumi token")
     return data
 
 
@@ -112,7 +112,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(400, {"error": "Invalid request parameters"})
         except Exception as exc:  # noqa: BLE001 - never expose callback details to clients
             log.warning("Bridge callback failed (%s)", type(exc).__name__)
-            return self._reply(500, {"error": "Windfall callback failed"})
+            return self._reply(500, {"error": "Lumi callback failed"})
         self._reply(200, result)
 
     do_GET = do_POST = do_HEAD = do_DELETE = do_PUT = do_PATCH = do_OPTIONS = _handle

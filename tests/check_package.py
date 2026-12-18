@@ -19,10 +19,10 @@ def wait(fn, timeout=12):
 
 def check():
     previous = {t.hwnd for t in windows()}
-    app = subprocess.Popen([str(Path("dist/Windfall/Windfall.exe").resolve())])
+    app = subprocess.Popen([str(Path("dist/Lumi/Lumi.exe").resolve())])
     pad = None
     try:
-        main = wait(lambda: next((t for t in windows() if t.pid == app.pid and t.title == "Windfall"), None))
+        main = wait(lambda: next((t for t in windows() if t.pid == app.pid and t.title == "Lumi"), None))
         root = auto.ControlFromHandle(main.hwnd)
 
         def controls():
@@ -37,7 +37,7 @@ def check():
         press("Open a private scratch window")
         pad = wait(
             lambda: next(
-                (t for t in windows() if t.hwnd not in previous and t.title.startswith("Windfall Practice")),
+                (t for t in windows() if t.hwnd not in previous and t.title.startswith("Lumi Practice")),
                 None,
             )
         )
@@ -47,10 +47,10 @@ def check():
         view = controls()
         print(list(view)[:14], flush=True)
         assert pad.title in str(list(view)) and "Review action" in view
-        assert "Hello from Windfall" in root.EditControl().GetValuePattern().Value
+        assert "Hello from Lumi" in root.EditControl().GetValuePattern().Value
         press("Approve once")
         field = auto.ControlFromHandle(pad.hwnd).EditControl()
-        wait(lambda: field.GetValuePattern().Value == "Hello from Windfall")
+        wait(lambda: field.GetValuePattern().Value == "Hello from Lumi")
         print("PASS: packaged practice, review, approved typing and readback")
     finally:
         if pad and gui.IsWindow(pad.hwnd) and gui.GetWindowText(pad.hwnd) == pad.title:

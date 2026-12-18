@@ -43,7 +43,7 @@ ALIASES = {
 
 def normalize(text):
     text = " ".join(text.casefold().strip().strip(".,!? ").split())
-    text = re.sub(r"^(?:(?:hey )?windfall[, ]+)?(?:(?:can|could|would) you )?(?:please )?", "", text)
+    text = re.sub(r"^(?:(?:hey )?(?:lumi|windfall)[, ]+)?(?:(?:can|could|would) you )?(?:please )?", "", text)
     return re.sub(r"(?:,? for me)?(?:,? please)?$", "", text)
 
 

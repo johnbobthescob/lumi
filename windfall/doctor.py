@@ -1,4 +1,4 @@
-"""Windfall's Test & repair dialog. Probes emit only fixed text, counts and versions."""
+"""Lumi's Test & repair dialog. Probes emit only fixed text, counts and versions."""
 
 import ctypes
 import os
@@ -63,7 +63,7 @@ def verdict(results):
 
 def report(results):
     """Checks must never include raw exceptions, CLI output, paths or device names."""
-    lines = [f"Windfall {__version__} · Test & repair", verdict(results), ""]
+    lines = [f"Lumi {__version__} · Test & repair", verdict(results), ""]
     for r in results:
         lines.append(f"[{r.status.upper()}] {r.name} ({r.duration_ms} ms)  {r.detail}")
         if r.fix_hint:
@@ -91,7 +91,7 @@ def _client(name, selected):
     prefix = (version or "Version unavailable") + " · "
     if state in ("Install", "Sign in", "Check login"):
         return Check(name, "fail" if required else "skip", prefix + state,
-                     "Check the CLI login in Windfall." if required else "")
+                     "Check the CLI login in Lumi." if required else "")
     return Check(name, "ok" if version else "warn", prefix + "Signed in.")
 
 
@@ -122,7 +122,7 @@ def _hook(thread):
         return Check("Hook thread", "skip", "Thread not supplied.")
     if thread.is_alive():
         return Check("Hook thread", "ok", "Running.")
-    return Check("Hook thread", "fail", "Stopped.", "Restart Windfall.")
+    return Check("Hook thread", "fail", "Stopped.", "Restart Lumi.")
 
 
 def _builder():
@@ -149,7 +149,7 @@ def _writable(name, path, *, folder):
     directory = path if folder else path.parent
     try:
         if not directory.exists():
-            return Check(name, "warn", "Folder missing.", "Create the Windfall folder.",
+            return Check(name, "warn", "Folder missing.", "Create the missing folder.",
                          partial(directory.mkdir, parents=True, exist_ok=True))
         if folder or not path.exists():
             with tempfile.NamedTemporaryFile(dir=directory) as probe:
@@ -226,7 +226,7 @@ def _quiet():
 def _versions():
     build = sys.getwindowsversion().build
     return Check("System", "ok" if build >= 22000 else "warn",
-                 f"Windows build {build} · Python {platform.python_version()} · Qt {qVersion()} · Windfall {__version__}")
+                 f"Windows build {build} · Python {platform.python_version()} · Qt {qVersion()} · Lumi {__version__}")
 
 
 def _update(online):
@@ -260,14 +260,14 @@ def _uia(hwnd, token, clicked):
         invoke.Invoke()
         if not clicked.wait(0.8):
             return False
-        value.SetValue("Windfall")
-        return value.CurrentValue == "Windfall"
+        value.SetValue("Lumi")
+        return value.CurrentValue == "Lumi"
 
     done, result = _oneshot(exercise, 3)
     if done and result is True:
         return Check("UI Automation", "ok", "Read text, pressed a button and edited a field.")
     return Check("UI Automation", "fail", "Control test failed." if done else "Control test timed out.",
-                 "Restart Windfall and retry.")
+                 "Restart Lumi and retry.")
 
 
 def _fixture(parent):
@@ -305,8 +305,8 @@ def checks(*, uia_probe, screens, client=providers.CODEX, voice="", speak=talk.H
         "Browser profile": _profile,
         "DevTools port": _port,
         "Microphone": partial(_inputs, voice != "Keyboard only"),
-        "Live speech": partial(_model, "Live speech", listen.STREAMING, voice.startswith("Windfall live")),
-        "Parakeet": partial(_model, "Parakeet", listen.FINISH, voice.startswith("Windfall live")),
+        "Live speech": partial(_model, "Live speech", listen.STREAMING, voice.startswith("Lumi live")),
+        "Parakeet": partial(_model, "Parakeet", listen.FINISH, voice.startswith("Lumi live")),
         "Spoken replies": partial(_model, "Spoken replies", talk.VOICE, speak in talk.VOICES),
         "Wispr Flow": partial(_flow, voice.startswith("Wispr Flow")),
         "Disk space": _disk,
@@ -336,7 +336,7 @@ class _Batch:
             result = job()
         except Exception as exc:  # noqa: BLE001 - isolate each third-party probe
             log.warning("Doctor %s failed (%s)", name, type(exc).__name__)
-            result = Check(name, "fail", "Check failed.", "Retry or restart Windfall.")
+            result = Check(name, "fail", "Check failed.", "Retry or restart Lumi.")
         self.queue.put((name, result, time.monotonic()))
 
     def poll(self):
@@ -366,7 +366,7 @@ class DoctorWindow(QDialog):
         self.results = {}
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
-        self.setWindowTitle("Windfall · Test & repair")
+        self.setWindowTitle("Lumi · Test & repair")
         self.resize(790, 610)
         self.setStyleSheet("""
             QDialog, QTreeWidget {background:#0d1320; color:#eef4ff; border:none}
@@ -393,7 +393,7 @@ class DoctorWindow(QDialog):
         self.run_button.clicked.connect(lambda: self.run_checks())
         controls.addWidget(self.run_button)
         layout.addLayout(controls)
-        self.summary = QLabel("Run a quick check of your Windfall setup.")
+        self.summary = QLabel("Run a quick check of your Lumi setup.")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
         self.tree = QTreeWidget()

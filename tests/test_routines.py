@@ -139,7 +139,7 @@ def test_read_only_context_and_lessons():
     assert data["now"] == "2026-12-14T09:00"
     assert not (saved(r) / "output.md").exists()
     lines = file.read_text().splitlines()
-    assert lines == ["My own note", *[f"- [Windfall] 2026-12-14 {s}" for s in ("One line", "Two", "Three")]]
+    assert lines == ["My own note", *[f"- [Lumi] 2026-12-14 {s}" for s in ("One line", "Two", "Three")]]
     rt.run(r, ask, {}, NOW)
     assert "One line" in prompts[1]
 

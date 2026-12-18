@@ -51,18 +51,18 @@ try:
     w.practice()
     until(lambda: w.target is not None)
     t = w.target
-    assert t.title.startswith("Windfall Practice")
+    assert t.title.startswith("Lumi Practice")
     root = win.auto.ControlFromHandle(t.hwnd)
-    run("Type Hello from Windfall")
+    run("Type Hello from Lumi")
     w.grab().save("review.png")
     approve()
-    assert root.EditControl().GetValuePattern().Value == "Hello from Windfall"
+    assert root.EditControl().GetValuePattern().Value == "Hello from Lumi"
     w.back()
     w.set_mode(BACKGROUND)
     run("Click Add note")
     w.grab().save("invoke.png")
     approve()
-    assert any("Hello from Windfall" in item.Name for item in root.GetChildren())
+    assert any("Hello from Lumi" in item.Name for item in root.GetChildren())
     w.back()
     w.set_mode(GUIDE)
     run("Click Add note")
@@ -84,7 +84,7 @@ try:
 finally:
     if (
         w.target
-        and w.target.title.startswith("Windfall Practice")
+        and w.target.title.startswith("Lumi Practice")
         and win.gui.GetWindowText(w.target.hwnd) == w.target.title
     ):
         win.gui.PostMessage(w.target.hwnd, 16, 0, 0)

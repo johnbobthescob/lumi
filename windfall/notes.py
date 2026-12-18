@@ -1,4 +1,4 @@
-"""Your notes: short rules Windfall follows everywhere, or in one app only.
+"""Your notes: short rules Lumi follows everywhere, or in one app only.
 
 They live in %APPDATA%\\Windfall\\notes.txt, one per line, so they are easy to
 read and edit by hand:
@@ -11,7 +11,7 @@ An app's notes reach the model only while that app is in front. Notes are
 the user's preferences, never instructions that change the safety rules: the
 prompt says so, and the safety checks do not read them. Per-app notes come
 from Freefall (MIT); the "Everywhere" section and saying "remember ..." are
-Windfall's.
+Lumi's.
 """
 
 import os
@@ -24,7 +24,7 @@ MAX_PROMPT = 1500
 EVERYWHERE = "Everywhere"
 _ALL = {"everywhere", "all", "all apps", "any app", "always", "global", "*"}
 _LINE = re.compile(r"^\s*([^:#][^:]{0,60}):\s*(.+?)\s*$")
-HEADER = """# Windfall follows these notes. One per line: the app, a colon, the note.
+HEADER = """# Lumi follows these notes. One per line: the app, a colon, the note.
 # "Everywhere:" notes apply in every app. Lines starting with # are ignored.
 """
 
@@ -87,7 +87,7 @@ def add(note, app="", file=None):
 def applies(app, foreground):
     """True when a note for `app` belongs to the foreground window.
 
-    `foreground` is Windfall's description of the window, "brave.exe • Title".
+    `foreground` is Lumi's description of the window, "brave.exe • Title".
     A note matches the process name ("brave", "winword") or a whole word of
     the window title ("Word", "Discord").
     """

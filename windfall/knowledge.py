@@ -1,4 +1,4 @@
-"""Linked Markdown background for Windfall. Call disk and model functions on workers.
+"""Linked Markdown background for Lumi. Call disk and model functions on workers.
 
 The model only proposes edits. All paths, limits and publication are handled here.
 """
@@ -293,7 +293,7 @@ def _apply(stage, notes, ops):
         if name.lower().startswith("decisions/") or any(_kind(name, b) == "decision" for b in (old, text)):
             today = dt.date.today()
             if HISTORY in text:
-                raise ValueError("Decision history is maintained by Windfall")
+                raise ValueError("Decision history is maintained by Lumi")
             match = _type.match(text) or _type.match(old)
             text = (match[0].rstrip() + "\n" if match else "") + f"{today} — {_current(text)}"
             if old:

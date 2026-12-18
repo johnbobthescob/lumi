@@ -79,8 +79,8 @@ class Window(Drive, Live, Extras, QWidget):
         self.setFixedSize(492, 568)
         self.settings = QSettings("Windfall", "Windows")
         migrate_settings(self.settings)
-        if not self.settings.contains("voice"):
-            # Fresh installs: on-device streaming speech (Parakeet) by default, no third-party app required.
+        if not self.settings.contains("voice") or self.settings.value("voice") == "Windfall live · on device (fastest)":
+            # Default to local speech and carry over the previous label for the same engine.
             self.settings.setValue("voice", LIVE)
         apply_pause(self.settings.value("pause", "Normal · 0.6 s"))
         if self.settings.value("voice") == LIVE:
@@ -170,7 +170,7 @@ class Window(Drive, Live, Extras, QWidget):
         self.update_timer.timeout.connect(self.check_updates)
         self.update_timer.start(6 * 3600 * 1000)
         QTimer.singleShot(8000, self.check_updates)
-        # Fold finished days into memory/me.md while Windfall has nothing to do.
+        # Fold finished days into memory/me.md while Lumi has nothing to do.
         self.dream_stop = threading.Event()
         self.dreaming = False
         self.dream_failed = -1e9
@@ -452,7 +452,7 @@ class Window(Drive, Live, Extras, QWidget):
             return
         self.activate()
         if self.live:
-            self.pill.add("Windfall", said[1])
+            self.pill.add("Lumi", said[1])
 
     def checkin_context(self):
         """A note for the next request when it may be an answer to a recent check-in."""
@@ -469,10 +469,10 @@ class Window(Drive, Live, Extras, QWidget):
         if tag == self.offered:
             return
         self.offered = tag
-        action = QAction(f"Get Windfall {tag.lstrip('v')}…", self)
+        action = QAction(f"Get Lumi {tag.lstrip('v')}…", self)
         action.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
         self.tray_menu.insertAction(self.tray_menu.actions()[0], action)
-        self.tray.showMessage("Windfall update", f"Windfall {tag.lstrip('v')} is available. Open the tray menu to get it.")
+        self.tray.showMessage("Lumi update", f"Lumi {tag.lstrip('v')} is available. Open the tray menu to get it.")
 
     def nativeEvent(self, kind, message):
         msg = wt.MSG.from_address(int(message))
@@ -807,7 +807,7 @@ class Window(Drive, Live, Extras, QWidget):
         d.exec()
 
     def practice(self):
-        title = "Windfall Practice · " + uuid.uuid4().hex[:6]
+        title = "Lumi Practice · " + uuid.uuid4().hex[:6]
         argv = (
             [sys.executable, "--practice"]
             if getattr(sys, "frozen", False)
@@ -822,7 +822,7 @@ class Window(Drive, Live, Extras, QWidget):
                 self.practice_hwnd = target.hwnd
                 self.set_target(target)
                 self.set_mode(DRIVE)
-                self.fill("Type Hello from Windfall")
+                self.fill("Type Hello from Lumi")
                 self.notice.setText("Then try “Click Add note”. Both steps work offline.")
                 self.reveal()
             elif attempt < 55:
@@ -927,7 +927,7 @@ class Window(Drive, Live, Extras, QWidget):
 
     def feedback(self, message):
         if self.live:
-            self.pill.add("Windfall", message)
+            self.pill.add("Lumi", message)
         else:
             self.notice.setText(message)
 
@@ -943,7 +943,7 @@ class Window(Drive, Live, Extras, QWidget):
         practice = (
             self.target
             and self.target.hwnd == self.practice_hwnd
-            and text.casefold() in ("type hello from windfall", "click add note")
+            and text.casefold() in ("type hello from lumi", "type hello from windfall", "click add note")
         )
         local = None
         if self.client == LOCAL or practice:
@@ -1332,7 +1332,7 @@ def main():
     from .log import log, setup
 
     setup()
-    log.info("Windfall %s started", __version__)
+    log.info("Lumi %s started", __version__)
     app = QApplication(sys.argv)
     app.setApplicationName("Lumi")
     app.setQuitOnLastWindowClosed(False)

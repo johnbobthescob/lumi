@@ -84,7 +84,7 @@ class Interrupt:
         lib = native.hooks()
         if lib:
             if not lib.wf_start(0, TAG):
-                raise RuntimeError("Windows couldn't enable emergency stop. Restart Windfall.")
+                raise RuntimeError("Windows couldn't enable emergency stop. Restart Lumi.")
             self.watch(lib, stop, takeover, soft)
             return
         last = 0
@@ -139,7 +139,7 @@ class Interrupt:
             self.hooks.append(user.SetWindowsHookExW(14, mouse, None, 0))
         if not all(self.hooks):
             self.clear()
-            raise RuntimeError("Windows couldn't enable emergency stop. Restart Windfall.")
+            raise RuntimeError("Windows couldn't enable emergency stop. Restart Lumi.")
 
     def watch(self, lib, stop, takeover, soft):
         """Read the Rust hook's counters every 20 ms. Nothing here runs inside a hook."""
@@ -167,4 +167,4 @@ class Interrupt:
                     stop.set()
                     return
 
-        threading.Thread(target=run, daemon=True, name="Windfall input watch").start()
+        threading.Thread(target=run, daemon=True, name="Lumi input watch").start()

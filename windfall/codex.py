@@ -207,7 +207,7 @@ class Conversation:
                 self.proc = server.proc
                 try:
                     self.rpc(stop, "initialize", {
-                        "clientInfo": {"name": "windfall", "title": "Windfall", "version": __version__}
+                        "clientInfo": {"name": "windfall", "title": "Lumi", "version": __version__}
                     })
                     self.write({"method": "initialized"})
                 except Exception:

@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
-if exist "dist\Windfall\Windfall.exe" (
-    start "" "dist\Windfall\Windfall.exe"
+if exist "dist\Lumi\Lumi.exe" (
+    start "" "dist\Lumi\Lumi.exe"
     exit /b
 )
 if not exist ".venv\Scripts\pythonw.exe" (

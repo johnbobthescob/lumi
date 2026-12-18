@@ -220,7 +220,7 @@ class Live:
         self.listening = stop = threading.Event()
         self.flow_turn = flow = FlowTurn(int(self.pill.winId())) if engine == FLOW else None
         if flow:
-            flow.on_voice = talk.hush  # start talking and Windfall stops mid-sentence
+            flow.on_voice = talk.hush  # start talking and Lumi stops mid-sentence
         self.pill.status("Starting microphone…")
         self.pill.entry.setPlaceholderText(
             "Pause to send • mic to mute" if self.auto_mic else "Speak one request…"
@@ -277,7 +277,7 @@ class Live:
 
             def resume():
                 if epoch == self.voice_epoch and self.auto_mic:
-                    # On speakers the mic would hear Windfall's own voice, so wait.
+                    # On speakers the mic would hear Lumi's own voice, so wait.
                     # On headphones, listen straight away and talk over it.
                     if talk.busy() and not private:
                         QTimer.singleShot(100, resume)
@@ -316,7 +316,7 @@ class Live:
             self.run(audio=text)
             return
         phrase = normalize(text)
-        if phrase in ("stop listening", "end session", "stop windfall"):
+        if phrase in ("stop listening", "end session", "stop lumi", "stop windfall"):
             self.dismiss()
             return
         if phrase in ("pause listening", "mute microphone", "mute mic"):
@@ -353,8 +353,8 @@ class Live:
             self.fill(draft)
         self.reveal()
 
-    def pill_result(self, text, who="Windfall"):
-        if self.session and self.pill.last_key and who == "Windfall":
+    def pill_result(self, text, who="Lumi"):
+        if self.session and self.pill.last_key and who == "Lumi":
             self.pill.previous = f"User: {self.session.text[:1500]}\nAssistant: {text[:1200]}"
         self.session = None
         self.hide()
@@ -376,7 +376,7 @@ class Live:
         self.pill.add(who, text)
         self.pill.entry.setFocus()
         lane, self.voice_lane = getattr(self, "voice_lane", None), None
-        if who == "Windfall" and not self.ahead:
+        if who == "Lumi" and not self.ahead:
             talk.say(text, self.settings.value("speak", talk.HIGHER), lane)
         if self.pending_voice:
             audio = self.pending_voice

@@ -60,7 +60,7 @@ class DevLane:
         self.origins = {origin for url in origins if (origin := _origin(url))}
         self.screenshot_on_error = screenshot_on_error  # nonblocking signal only
         self.origin = None
-        self.preview_url = None  # exact entry page explicitly opened by Windfall for this target
+        self.preview_url = None  # exact entry page explicitly opened by Lumi for this target
         self._enabled = set()
         self._failed = set()
         self._syncing = False

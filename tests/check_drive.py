@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 from windfall import desktop as win
 from windfall.app import STYLE, Window
+from windfall.config import SCREEN_MODE
 from windfall.providers import CODEX
 from windfall.voice import TEXT
 from windfall.workspace import Desktop
@@ -20,6 +21,7 @@ app.setStyleSheet(STYLE)
 tmp = tempfile.TemporaryDirectory()
 w = Window()
 w.settings = QSettings(tmp.name + "/test.ini", QSettings.IniFormat)
+w.settings.setValue("workspace", SCREEN_MODE)
 w.settings.setValue("voice", TEXT)
 w.settings.setValue("model/Codex", "gpt-6.1-terra")
 w.client = CODEX
@@ -83,7 +85,7 @@ try:
     w.practice()
     wait(lambda: w.target is not None)
     pad = w.target
-    assert pad.title.startswith("Windfall Practice")
+    assert pad.title.startswith("Lumi Practice")
     w.set_target(None)
     assert w.desktop_mode()
     w.consent.add(("desktop", CODEX, "gpt-6.1-terra"))
@@ -97,7 +99,7 @@ try:
         assert w.driving is None and w.live
         assert w.chat.actual == "gpt-6.1-terra"
         assert any("River 792" in c.Name for c in win.auto.ControlFromHandle(pad.hwnd).GetChildren())
-        assert "792" in w.pill.entries[-1][1] and w.pill.entries[-1][0] == "Windfall"
+        assert "792" in w.pill.entries[-1][1] and w.pill.entries[-1][0] == "Lumi"
         print(f"PASS desktop loop on practice pad in {time.monotonic() - t_start:.1f}s", flush=True)
 finally:
     w.close()

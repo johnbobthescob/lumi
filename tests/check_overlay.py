@@ -124,7 +124,7 @@ try:
 finally:
     if (
         w.target
-        and w.target.title.startswith("Windfall Practice")
+        and w.target.title.startswith("Lumi Practice")
         and win.gui.GetWindowText(w.target.hwnd) == w.target.title
     ):
         win.gui.PostMessage(w.target.hwnd, 16, 0, 0)

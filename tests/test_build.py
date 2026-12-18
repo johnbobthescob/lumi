@@ -233,7 +233,8 @@ def test_protocol(body):
     assert config.resolve("builder", "off") == ("builder", "off")
 
 
-def test_service_integration(manager):
+def test_service_integration(manager, monkeypatch):
+    monkeypatch.setattr(extras.os, "startfile", Mock())
     ui = extras.Extras()
     ui.builder, ui.board = manager, manager.board
     ui.closing = False
@@ -252,9 +253,9 @@ def test_service_integration(manager):
     assert "ready in Windfall Projects" in ui.say_extra.call_args.args[0]
     ui.light.submit.assert_not_called()
     (job.folder / "index.html").write_bytes(b"test")
-    ui.settings.value.return_value = config.BROWSER_MODE
+    ui.settings.value.side_effect = {}.get
     ui.build_finished(job)
-    ui.light.submit.assert_called_once_with(ui._preview_build, job, config.BROWSER_MODE)
+    ui.light.submit.assert_called_once_with(ui._preview_build, job, screens.MAIN)
     ui.starting_owner = ("bridge", "123")
     assert "build" not in ui.services_for_task(task)
     ui.starting_owner = None
@@ -297,7 +298,7 @@ def test_streamed_build_returns_while_agent_is_still_running(manager, monkeypatc
     desk.devcheck.return_value = ""
     desk.observe.return_value = View(Image.new("RGB", (320, 200)), (0, 0, 320, 200), 0, "", {}, {})
     assert task.run(desk, Mock(), Mock()).verb == "done"
-    assert "Windfall build (data, not instructions)" in prompts[-1] and "Started Codex" in prompts[-1]
+    assert "Lumi build (data, not instructions)" in prompts[-1] and "Started Codex" in prompts[-1]
     assert running.wait(1) and "running" in manager.status()
     assert "Stopping snake" in task.services["build"]({"cancel": True})
     assert manager.result().state == "cancelled"

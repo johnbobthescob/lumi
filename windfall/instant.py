@@ -155,7 +155,7 @@ def centre(view):
 
 def cursor(view):
     """The mouse pointer in screenshot pixels, or None when it is off this
-    screen or over Windfall's own windows (the pill)."""
+    screen or over Lumi's own windows (the pill)."""
     try:
         cx, cy = win32gui.GetCursorPos()
         L, T, R, B = view.rect

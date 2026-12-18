@@ -3,7 +3,9 @@
 import pytest
 from PIL import Image
 
+from windfall.apps import app_name
 from windfall.instant import match
+from windfall.lanes import is_stop
 from windfall.launcher import find
 from windfall.pilot import Task
 from windfall.providers import CODEX
@@ -25,6 +27,12 @@ def lookup(name):
 
 def said(text, view, pointer=None, app="", now=100.0):
     return match(text, view, lookup, pointer=pointer, app=app, now=now)
+
+
+@pytest.mark.parametrize("name", ["Lumi", "Windfall"])
+def test_assistant_names(name):
+    assert app_name(f"Hey {name}, open Brave") == "brave"
+    assert is_stop(f"Stop, {name}.")
 
 
 @pytest.mark.parametrize(

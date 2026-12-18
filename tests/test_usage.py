@@ -91,7 +91,7 @@ def test_logs_and_duplicates(logs):
             "total": 44,
             "providers": {"Codex": 22, "Claude Code": 22},
             "models": {"gpt": 22, "sonnet": 22},
-            "sources": {"Windfall": 22, "Other": 22},
+            "sources": {"Lumi": 22, "Other": 22},
         }
     )
     assert report["tokens_per_hour"] == 44
@@ -157,7 +157,7 @@ def test_invalid_records_and_missing_fields(logs):
     )
     write(codex.with_name("private.jsonl"), event(now, 1234))
     meter._scan()
-    assert meter.snapshot()["today"]["sources"] == {"Windfall": 3, "Unknown": 7}
+    assert meter.snapshot()["today"]["sources"] == {"Lumi": 3, "Unknown": 7}
     assert meter.snapshot()["limits"] == {}
 
 
@@ -346,6 +346,6 @@ def test_ephemeral_codex_threads(logs):
     meter.observe_tokens(dict(params, threadId="two"), "gpt-mini")
     meter._scan()
     row = meter.snapshot()["today"]
-    assert row["sources"] == {"Windfall": 110}
+    assert row["sources"] == {"Lumi": 110}
     assert row["input"] == 60
     assert row["cache_read"] == 40

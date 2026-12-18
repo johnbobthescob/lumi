@@ -192,10 +192,10 @@ def toml_edit(path, name, body, apply=False, check=False):
     match = re.search(pattern, text)
     if match:
         if hashlib.sha256(match[2].replace("\r\n", "\n").encode()).hexdigest() != match[1]:
-            raise ValueError(f"Windfall {name} was edited. Please review {path}.")
+            raise ValueError(f"The Lumi {name} configuration was edited. Please review {path}.")
         text = text[: match.start()] + text[match.end() :]
     elif marker + " begin" in text:
-        raise ValueError(f"Invalid Windfall marker in {path}")
+        raise ValueError(f"Invalid configuration marker in {path}")
     if check:
         return bool(match)
     if body is not None:

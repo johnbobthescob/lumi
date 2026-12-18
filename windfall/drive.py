@@ -12,7 +12,7 @@ from . import memory, screens, talk
 from .browser import BrowserDesk
 from .catalog import FAST_FREE
 from .codex import Conversation
-from .config import ALONGSIDE, BROWSER_MODE, FULL_TRUST, SCREEN_MODE, STANDARD_TRUST
+from .config import ALONGSIDE, BROWSER_MODE, FULL_TRUST, STANDARD_TRUST
 from .lanes import PRIMARY, Lanes, is_stop, route
 from .listen import ready as speech_ready
 from .listen import warm as warm_speech
@@ -73,14 +73,14 @@ class Drive:
         key = ("desktop", self.client, self.model_id())
         if key in self.consent or self.settings.value("desktop_consent", False, bool):
             return True
-        d = Sheet(self, "Drive this desktop?")
+        d = Sheet(self, "Allow Lumi to work?")
         d.info(
-            f"While a task runs, {self.model_label()} sees screenshots of the screen Windfall works on and the names of open windows."
+            f"While a task runs, {self.model_label()} sees screenshots and window or tab titles from the selected workspace."
         )
         d.info(
-            "Windfall moves the mouse, switches apps and types for you. It checks with you before sending, buying or deleting anything."
+            "In its own browser, Lumi works in a separate window. In Whole screen mode, Lumi controls your mouse and keyboard and pauses when you use them."
         )
-        d.info("Use the mouse or keyboard any time: Windfall pauses until you're done, then carries on. Double-tap Escape or say “stop” to end.")
+        d.info("Lumi checks with you before sending, buying or deleting anything. Double-tap Escape or say “stop” to end.")
         d.body.addWidget(button("Allow", d.accept, "", "primary"))
         d.body.addWidget(button("Cancel", d.reject))
         if not d.exec():
@@ -104,14 +104,14 @@ class Drive:
         # On the whole screen the pill lets clicks through. In browser mode the
         # assistant never clicks your screen, so the pill stays usable and can
         # take Flow's dictation while a task runs.
-        browser = self.settings.value("workspace", SCREEN_MODE) == BROWSER_MODE
+        browser = self.settings.value("workspace", BROWSER_MODE) == BROWSER_MODE
         win.gui.SetWindowLong(h, -20, self.pill_style | (0 if browser else 0x20))
         self.border.apply(screen, self.settings)
         for widget in (self.border, self.pill):
             win.user.SetWindowDisplayAffinity(int(widget.winId()), 0x11)
 
     def apply_setting(self, key, value, answer):
-        """Change one of Windfall's own settings for the assistant (GUI thread)."""
+        """Change one of Lumi's own settings for the assistant (GUI thread)."""
         reply, done = answer
         try:
             if key == "shortcut" and not self.register(value):
@@ -171,15 +171,15 @@ class Drive:
             self.auto_mic = False
             self.pill.reset()
         self.input.clear()
-        moved = self.settings.value("workspace", SCREEN_MODE) != BROWSER_MODE and bool(ALONGSIDE.search(text or ""))
+        moved = self.settings.value("workspace", BROWSER_MODE) != BROWSER_MODE and bool(ALONGSIDE.search(text or ""))
         if moved:
             # "Play 2048 while I work": its own browser and pointer, so you keep yours.
             self.settings.setValue("workspace", BROWSER_MODE)
-        browser = self.settings.value("workspace", SCREEN_MODE) == BROWSER_MODE
+        browser = self.settings.value("workspace", BROWSER_MODE) == BROWSER_MODE
         self.lanes = Lanes(browser)
         action, name, request = route(text, self.lanes.active, browser)
         if action == "notice":
-            self.pill_result(request, "Windfall")
+            self.pill_result(request, "Lumi")
             return
         self.submit_pill(text)
         self.start_lane(name, request, audio, moved)
@@ -195,11 +195,11 @@ class Drive:
             task.services = self.services_for_task(task, name)
             task.knowledge = self.knowledge_for
         if moved:
-            task.where = "Windfall just switched to its own browser because the user wants to keep working meanwhile."
+            task.where = "Lumi just switched to its own browser because the user wants to keep working meanwhile."
         elif not browser:
             task.where = (
                 "Workspace: the user's real screen, mouse and keyboard; you pause whenever they touch them. "
-                "If they want you to work while they work, set workspace browser (your own Brave window and "
+                "If they want you to work while they work, set workspace browser (your own browser window and "
                 "pointer) and tell them it starts from their next request. Never say you can't work alongside them."
             )
         if name == PRIMARY and hasattr(self, "checkin_context"):
@@ -245,7 +245,7 @@ class Drive:
             reply, done = [], threading.Event()
             self.setting_request.emit(key, value, (reply, done))
             if not done.wait(3) or not reply:
-                raise RuntimeError("Windfall didn't apply that setting in time.")
+                raise RuntimeError("Lumi didn't apply that setting in time.")
             if isinstance(reply[0], Exception):
                 raise RuntimeError(str(reply[0])) from reply[0]  # noqa: TRY004 - forward a setting failure
             return reply[0]
@@ -275,7 +275,7 @@ class Drive:
         # Flow pastes into the focused box, so it can only listen mid-task when
         # the assistant doesn't need your keyboard: in its own browser.
         running = getattr(self, "lanes", None)
-        browser = running.browser if running else self.settings.value("workspace", SCREEN_MODE) == BROWSER_MODE
+        browser = running.browser if running else self.settings.value("workspace", BROWSER_MODE) == BROWSER_MODE
         if browser and engine == DIRECT:
             # Route words before sending anything to either model.
             engine = LIVE if speech_ready() else WINDOWS
@@ -289,7 +289,7 @@ class Drive:
             # Mid-task, Flow would need keyboard focus: on the whole screen it
             # pastes your correction into the app being driven, and in its own
             # browser it pulls focus to the pill while you type elsewhere. So
-            # Windfall's own on-device recognizer listens for "wait, no…"
+            # Lumi's own on-device recognizer listens for "wait, no…"
             # instead, without touching focus. Flow still takes the next request.
             engine = LIVE
             warm_speech(PAUSE[0])
@@ -368,7 +368,7 @@ class Drive:
 
     def route_voice(self, value):
         if hasattr(self, "builder") and re.fullmatch(r"(stop|cancel) (the |my )?build[.!?]?", value.strip(), re.IGNORECASE):
-            self.pill.add("Windfall", self.builder.cancel())
+            self.pill.add("Lumi", self.builder.cancel())
             return
         action, name, text = route(value, self.lanes.active, self.lanes.browser)
         if action == "notice":
@@ -578,7 +578,7 @@ class Drive:
         if self.next_voice:
             value = self.next_voice
             self.next_voice = None
-            self.pill.add("Windfall", "Stopped the previous task.")
+            self.pill.add("Lumi", "Stopped the previous task.")
             self.start_drive("Voice message", value)
             return
         if stopped:

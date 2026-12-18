@@ -1,12 +1,14 @@
-"""Windfall's own browser, with a fake DevTools connection. No browser, input or network."""
+"""Lumi's own browser, with a fake DevTools connection. No browser, input or network."""
 
 import threading
+from unittest.mock import Mock
 
 import pytest
 from PIL import Image
 
 from windfall import config
 from windfall.browser import NOTE, BrowserDesk
+from windfall.drive import Drive
 from windfall.pilot import Task, context, parse_line
 from windfall.providers import CODEX
 
@@ -79,7 +81,7 @@ def act_on(desk, body):
 def test_the_model_sees_the_page_and_its_tabs(desk):
     view = desk.observe(threading.Event())
     assert view.image.size == (1088, 510) and view.rect == (0, 0, 1280, 600)
-    assert view.title.startswith("Windfall's browser • Home / X")
+    assert view.title.startswith("Lumi's browser • Home / X")
     assert {i: w.title for i, w in view.windows.items()} == {1: "Home / X", 2: "Docs"}
     assert NOTE in context(view, "scroll my feed", [], True)
     assert desk.touched() is False  # using your own PC never pauses it
@@ -137,6 +139,17 @@ def test_a_full_task_runs_in_the_browser(desk):
 
     result = Task("open x", CODEX, "terra", conversation=Chat(), instant=False).run(desk, lambda *a: None, lambda *a: None)
     assert result.verb == "done"
+
+
+@pytest.mark.parametrize("saved, browser", [(None, True), (config.BROWSER_MODE, True), (config.SCREEN_MODE, False)])
+def test_workspace_defaults_to_browser_and_respects_saved_choice(saved, browser):
+    assert config.WORKSPACES[0] == config.BROWSER_MODE  # first choice in Settings
+    owner = Mock(live=True)
+    settings = {} if saved is None else {"workspace": saved}
+    owner.settings.value.side_effect = settings.get
+    Drive.start_drive(owner, "Read this page", None)
+    assert owner.lanes.browser is browser
+    owner.settings.setValue.assert_not_called()
 
 
 def test_workspace_can_be_changed_by_voice():

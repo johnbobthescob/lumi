@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 def practice():
     app = QApplication.instance() or QApplication(sys.argv)
     w = QWidget()
-    w.setWindowTitle(os.environ.get("WINDFALL_PRACTICE_TITLE", "Windfall Practice"))
+    w.setWindowTitle(os.environ.get("WINDFALL_PRACTICE_TITLE", "Lumi Practice"))
     w.setFixedSize(390, 335)
     w.setStyleSheet("""
     QWidget {background:#edf3fb;color:#132239;font: 15px 'Segoe UI';}

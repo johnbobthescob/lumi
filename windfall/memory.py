@@ -1,4 +1,4 @@
-"""What Windfall knows about you, kept in plain files you can read and edit.
+"""What Lumi knows about you, kept in plain files you can read and edit.
 
     %APPDATA%\\Windfall\\memory\\me.md          who you are, what you like, what you're
                                                 working on. Short (about 2 KB) and read
@@ -7,7 +7,7 @@
     %APPDATA%\\Windfall\\memory\\days\\<date>.md  one line per finished task that day:
                                                 the time, what you asked, what happened.
 
-Nothing slow happens at startup. While you're idle, Windfall folds finished
+Nothing slow happens at startup. While you're idle, Lumi folds finished
 days into me.md with one model call ("dreaming"), keeps a copy of the old
 profile in me.bak.md, and drops day files older than KEEP_DAYS.
 
@@ -36,9 +36,9 @@ KEEP_DAYS = 30
 HEADER = "# About me\n\n"
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}\.md$")
 
-FOLD = """You maintain a short profile of a person, read by their desktop assistant (Windfall) at the start of every chat so it knows them like a friend would.
+FOLD = """You maintain a short profile of a person, read by their desktop assistant (Lumi) at the start of every chat so it knows them like a friend would.
 
-Below is the current profile, then notes of what they asked Windfall to do on recent days. Rewrite the profile to include what the notes show about them: who they are, what they're working on, apps, sites and tools they use, people and places they mention, habits, likes and dislikes, recurring tasks.
+Below is the current profile, then notes of what they asked Lumi to do on recent days. Rewrite the profile to include what the notes show about them: who they are, what they're working on, apps, sites and tools they use, people and places they mention, habits, likes and dislikes, recurring tasks.
 
 Rules:
 - Keep everything already in the profile unless the notes clearly show it's out of date. The person may have written parts themselves.

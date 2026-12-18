@@ -1,6 +1,6 @@
 """Optional screenshot acceleration (native/fast, loaded with ctypes).
 
-Every function returns what its Pillow/pywin32 fallback returns, so Windfall
+Every function returns what its Pillow/pywin32 fallback returns, so Lumi
 behaves the same without the DLL. WINDFALL_PYTHON_FAST=1 forces the fallbacks.
 No image data is retained in the loader, native library or any cache, so
 callers keep treating screenshots as immutable while in use.

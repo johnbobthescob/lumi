@@ -1,6 +1,6 @@
-"""Check-ins: Windfall speaks up on its own now and then, like a friend at the next desk.
+"""Check-ins: Lumi speaks up on its own now and then, like a friend at the next desk.
 
-Every few minutes Windfall notes which app you're in (locally, nothing is
+Every few minutes Lumi notes which app you're in (locally, nothing is
 sent). Once an interval has passed, and only when cheap local checks say it's
 a good moment, it makes one text-only model call with:
 
@@ -16,7 +16,7 @@ A check-in only ever says something. It never clicks, types or opens
 anything, and watch.md, like your notes, is never a safety instruction.
 Nothing happens while you're away, locked, fullscreen, presenting, in a
 meeting, during quiet hours (23:00-07:00, except your scheduled items) or
-while Windfall is busy.
+while Lumi is busy.
 """
 
 import datetime as dt
@@ -46,7 +46,7 @@ MEETING = re.compile(
 _TIMED = re.compile(
     r"^-\s*(?:(\d{4}-\d{2}-\d{2})\s+)?([01]?\d|2[0-3]):([0-5]\d)\s*(every ?day|daily)?\s*[:\-–—]?\s*(.+)$", re.IGNORECASE
 )
-HEADER = """# Windfall checks in now and then, and stays quiet unless one of these is worth a word.
+HEADER = """# Lumi checks in now and then, and stays quiet unless one of these is worth a word.
 # A line with a time is a scheduled check-in: "08:30 every day: ..." or "2026-12-24 09:00: ...".
 # Lines starting with # are ignored.
 """
@@ -56,7 +56,7 @@ DEFAULT = HEADER + """- 09:00 every day: say good morning with one line on what 
 - If something I keep doing by hand looks like a job for you, say so in one line.
 """
 
-PROMPT = """You are Windfall, the user's desktop assistant, checking in on your own: nobody asked you anything. Think of a friend at the next desk who glances over now and then. Usually the right move is to stay quiet.
+PROMPT = """You are Lumi, the user's desktop assistant, checking in on your own: nobody asked you anything. Think of a friend at the next desk who glances over now and then. Usually the right move is to stay quiet.
 
 Reply with exactly {silent} unless something below is genuinely worth interrupting them for right now. {scheduled_rule}
 If you do speak: one or two short, casual sentences (under 35 words), specific to them, no greeting fluff, no questions you could answer yourself, nothing you already said recently. Plain text only. You cannot act during a check-in, so offer, don't promise.
@@ -203,7 +203,7 @@ def moment(now, choice, idle, busy, window, quiet_mode, activity=None, state=Non
     """Why to check in now ("scheduled", "check") or "" to stay quiet. No model, no network.
 
     `idle` is seconds since the user's last input, `busy` is True while
-    Windfall works, `window` describes the window in front, `quiet_mode` is
+    Lumi works, `window` describes the window in front, `quiet_mode` is
     True when Windows says not to disturb (fullscreen, presenting, Focus).
     """
     if choice == OFF or busy or idle > AWAY or quiet_mode or MEETING.search(window or ""):
@@ -218,7 +218,7 @@ def moment(now, choice, idle, busy, window, quiet_mode, activity=None, state=Non
             return ""
         last = _time(state.get("checked"))
         if last is None:
-            # The first check comes one interval after Windfall first runs.
+            # The first check comes one interval after Lumi first runs.
             state["checked"] = now.isoformat(timespec="seconds")
             _save(state)
             return ""

@@ -96,8 +96,8 @@ class Extras:
         self.relay.bridge_task.connect(self.run_bridge_task)
         self.relay.bridge_notify.connect(self._bridge_notify)
         self.relay.usage.connect(lambda badge: self.tray.setToolTip("Lumi" + (f" · {badge}" if badge else "")))
-        self.jobs = ThreadPoolExecutor(1, thread_name_prefix="Windfall background")  # model calls, one at a time
-        self.light = ThreadPoolExecutor(2, thread_name_prefix="Windfall light")  # file and git work
+        self.jobs = ThreadPoolExecutor(1, thread_name_prefix="Lumi background")  # model calls, one at a time
+        self.light = ThreadPoolExecutor(2, thread_name_prefix="Lumi light")  # file and git work
         self.job_running = False
         self.extra_stamps = {}  # job name -> last monotonic run
         self.bridge_jobs = {}  # bridge task id -> {"status", "result"/"error"}
@@ -459,7 +459,7 @@ class Extras:
         if hasattr(self, "say_checkin") and not (self.work or self.driving):
             self.say_checkin(message)
         elif self.live:
-            self.pill.add("Windfall", message)
+            self.pill.add("Lumi", message)
 
     # -- coding agents -----------------------------------------------------------
 
@@ -489,34 +489,34 @@ class Extras:
                 message = "Disconnected. Your agent's settings are back as they were (a backup was kept)."
             else:
                 agents.install(kind, self.api.port)
-                message = "Connected. Windfall will say when it finishes or needs you. Restart running sessions to pick it up."
+                message = "Connected. Lumi will say when it finishes or needs you. Restart running sessions to pick it up."
         except Exception as exc:  # noqa: BLE001 - show the reason instead
             message = f"Couldn't change it: {exc}"
-        self.tray.showMessage("Windfall", message)
+        self.tray.showMessage("Lumi", message)
         log.info("Agent hooks (%s): %s", kind, message)
 
     def copy_mcp(self):
         from . import mcp
 
         QGuiApplication.clipboard().setText(mcp.claude_command())
-        self.tray.showMessage("Windfall", "Copied. Paste it in a terminal to give Claude Code Windfall's tools.")
+        self.tray.showMessage("Lumi", "Copied. Paste it in a terminal to give Claude Code Lumi's tools.")
 
     def install_codex_mcp(self):
         from . import mcp
 
         try:
             mcp.uninstall() if mcp.installed() else mcp.install()
-            self.tray.showMessage("Windfall", "Done. Codex sees Windfall's tools in new sessions." if mcp.installed() else "Removed from Codex.")
+            self.tray.showMessage("Lumi", "Done. Codex sees Lumi's tools in new sessions." if mcp.installed() else "Removed from Codex.")
         except Exception as exc:  # noqa: BLE001
-            self.tray.showMessage("Windfall", f"Couldn't change Codex's settings: {exc}")
+            self.tray.showMessage("Lumi", f"Couldn't change Codex's settings: {exc}")
 
-    # -- the bridge: other agents asking Windfall ------------------------------
+    # -- the bridge: other agents asking Lumi ------------------------------
 
     def _bridge_notify(self, message, speak):
         if speak:
             self.say_extra(message[:300])
         elif not self.closing:
-            self.tray.showMessage("Windfall", message[:300])
+            self.tray.showMessage("Lumi", message[:300])
 
     def bridge_status(self):
         return {"live": bool(self.live), "busy": bool(self.work), "client": self.client, "agents": self.board.summary()}
@@ -549,10 +549,10 @@ class Extras:
                         del self.bridge_jobs[key]
 
     def run_bridge_task(self, job, prompt):
-        from .config import BROWSER_MODE, SCREEN_MODE
+        from .config import BROWSER_MODE
 
-        if self.settings.value("workspace", SCREEN_MODE) != BROWSER_MODE:
-            self._bridge_set(job, status="failed", error="Windfall works for other agents only in its own browser. "
+        if self.settings.value("workspace", BROWSER_MODE) != BROWSER_MODE:
+            self._bridge_set(job, status="failed", error="Lumi works for other agents only in its own browser. "
                              "The user can turn it on in Settings → Work in → Its own browser.")
             return
         if self.work:
@@ -725,7 +725,7 @@ class Extras:
 
     def build_finished(self, job):
         from . import screens
-        from .config import BROWSER_MODE, SCREEN_MODE
+        from .config import BROWSER_MODE
 
         if self.closing:
             return
@@ -734,7 +734,7 @@ class Extras:
             self.say_extra(f"Stopped the {name} build.")
         elif job.state == "failed":
             self.say_extra(f"The {name} build failed: {job.summary[:140]}")
-        elif self.settings.value("workspace", SCREEN_MODE) == BROWSER_MODE and (job.folder / "index.html").is_file():
+        elif self.settings.value("workspace", BROWSER_MODE) == BROWSER_MODE and (job.folder / "index.html").is_file():
             screen = self.settings.value("screen", screens.MAIN)
             self.say_extra(f"Your {name} is ready. I'm opening it in my browser.")
             self.light.submit(self._preview_build, job, screen)

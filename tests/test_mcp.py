@@ -71,6 +71,7 @@ def test_stdio(tmp_path, bridge):
     parse, init, ping, tools, status, fallback, unknown = map(json.loads, run.stdout.splitlines())
     assert parse["error"]["code"] == -32700
     assert init["result"]["protocolVersion"] == "2025-03-26"
+    assert init["result"]["serverInfo"]["title"] == "Lumi"
     assert ping["result"] == {}
     assert len(tools["result"]["tools"]) == 7
     assert status["result"]["content"][0]["text"] == "ready"
@@ -136,7 +137,7 @@ def test_offline():
     server.start(0)
     server.stop()
     result = tool("status")
-    assert result["isError"] and "Start Windfall" in result["content"][0]["text"]
+    assert result["isError"] and "Start Lumi" in result["content"][0]["text"]
 
 
 def test_config_coexists_with_hooks(tmp_path):
