@@ -7,7 +7,7 @@ rules, no accounts, and the activation shortcut can't be switched off.
 
 import re
 
-from . import screens, talk
+from . import heartbeat, screens, talk
 from .voice import LIVE, TEXT, WINDOWS
 from .wispr import FLOW
 
@@ -26,7 +26,7 @@ ALONGSIDE = re.compile(
     r"\bwhile (?:i|i'm|im|i am) (?:work|do|use|am|'m|\w+ing)\b|\bin the background\b|\balongside me\b"
     r"|\b(?:your|its) own (?:mouse|pointer|cursor|browser)\b|\bat the same time as me\b"
     r"|\bwithout (?:using|touching|taking|stealing) my (?:mouse|keyboard|screen|cursor|pc|computer)\b",
-    re.I,
+    re.IGNORECASE,
 )
 SHORTCUT_NAMES = ("Shift + Caps Lock", "Ctrl + Alt + K", "Ctrl + Shift + Space", "Alt + Space")
 
@@ -77,6 +77,7 @@ def _opacity(value):
 
 # name -> (aliases the model may use, how to read the value, what it changes)
 SETTINGS = {
+    "builder": (("coding agent", "build agent"), _pick({"auto": {"automatic", "default"}, "codex": set(), "claude": {"claude code"}, "off": {"disable", "disabled"}}), "which coding agent handles builds"),
     "color": (("colour", "accent", "theme"), _colour, "the accent colour of the border and pill"),
     "style": (("border",), _pick({"Glow": {"glowing"}, "Fine": {"thin", "line"}, "Corners": {"corner"}, "Off": {"none", "hide", "hidden", "no border"}}), "the border style"),
     "opacity": (("transparency", "border opacity"), _opacity, "the border's opacity"),
@@ -84,11 +85,16 @@ SETTINGS = {
     "speak": (("speak replies", "talk back", "tts", "spoken replies"), _pick({talk.HIGHER: {"higher", "high", "on", "yes", "female"}, talk.LOWER: {"lower", "low", "deep", "male"}, talk.OFF: {"off", "no", "mute", "silent", "quiet"}}), "spoken replies"),
     "screen": (("work on", "display", "monitor"), _pick({screens.MAIN: {"main", "laptop", "this", "primary", "first"}, screens.OTHER: {"other", "second", "tablet", "external", "pen display"}}), "which screen Windfall works on"),
     "workspace": (("work in", "mode", "browser mode", "own browser", "own mouse", "own pointer", "own cursor"), _pick({SCREEN_MODE: {"screen", "desktop", "whole screen", "everything", "computer", "pc"}, BROWSER_MODE: {"browser", "own browser", "its own browser", "your browser", "your own browser", "brave", "own mouse", "own pointer", "own cursor", "alongside", "background"}}), "whether Windfall uses the whole screen or only its own browser"),
-    "voice": (("voice input", "dictation", "microphone", "mic"), _pick({FLOW: {"wispr", "flow", "wispr flow"}, LIVE: {"on device", "local", "windfall live", "live"}, WINDOWS: {"windows"}, TEXT: {"keyboard", "keyboard only", "typing", "off"}}), "how Windfall hears you"),
+    "voice": (("voice input", "microphone", "mic"), _pick({FLOW: {"wispr", "flow", "wispr flow"}, LIVE: {"on device", "local", "windfall live", "live"}, WINDOWS: {"windows"}, TEXT: {"keyboard", "keyboard only", "typing", "off"}}), "how Windfall hears you"),
     "pause": (("pause before sending",), _pick({"Quick · 0.4 s": {"quick", "short", "fast"}, "Normal · 0.6 s": {"normal", "default"}, "Relaxed · 0.9 s": {"relaxed", "long", "slow"}}), "how long you can pause before it sends"),
     "speed": (("model speed",), _pick({"Auto": set(), "Standard": {"normal"}, "Fast": {"faster", "quick"}}), "the Codex speed tier"),
     "delivery": (("after speaking", "send", "sending"), _pick({"Auto-send": {"auto", "automatic", "auto send"}, "Review first": {"review", "check first", "confirm"}}), "whether requests send by themselves"),
+    "checkins": (("check ins", "check-ins", "checkin", "proactive", "heartbeat", "nudges"), _pick({heartbeat.HOURLY: {"hourly", "every hour", "on", "normal", "more", "more often"}, heartbeat.TWO_HOURS: {"two hours", "2 hours", "less", "less often", "fewer"}, heartbeat.SCHEDULED: {"scheduled", "only scheduled", "reminders only", "scheduled only"}, heartbeat.OFF: {"off", "never", "stop", "none", "no"}}), "how often Windfall checks in on its own"),
     "shortcut": (("hotkey", "activation", "activate"), _pick({name: set() for name in SHORTCUT_NAMES}), "the activation shortcut"),
+    "activity": (("activity memory", "timeline", "activity", "remember what i do"), _pick({"On": {"on", "yes", "resume", "start"}, "Off": {"off", "no", "pause", "stop"}}), "the local activity memory (timeline)"),
+    "dictation": (("free dictation", "dictation shortcut"), _pick({"On": {"yes", "enable"}, "Off": {"no", "disable"}}), "on-device dictation with Ctrl+Win+H"),
+    "quick": (("quick actions", "double tap", "right control"), _pick({"On": {"on", "yes"}, "Off": {"off", "no"}}), "quick actions on a Right Ctrl double tap"),
+    "agentalerts": (("agent alerts", "coding agent alerts", "agent notifications"), _pick({"On": {"on", "yes"}, "Off": {"off", "no", "mute", "quiet"}}), "speaking when a coding agent finishes or is blocked, or CI finishes"),
 }
 
 
@@ -109,5 +115,10 @@ def protocol_line():
         "color (any colour or #hex), border Glow|Fine|Corners|Off, opacity 10-100, corner (pill position), "
         "speak (spoken replies) higher|lower|off, screen main|other, workspace screen|browser (browser = only your own Brave window, driven with your OWN pointer, so you work alongside the user without touching their mouse, keyboard or windows; screen = their real mouse, which pauses whenever they touch it. If the user asks you to use your own mouse/pointer/cursor or to work while they work, set workspace browser, never say you lack one), voice flow|live|windows|keyboard, "
         "pause quick|normal|relaxed, speed auto|standard|fast, delivery auto-send|review, "
-        "shortcut Shift + Caps Lock|Ctrl + Alt + K|Ctrl + Shift + Space|Alt + Space. It applies at once."
+        "checkins hourly|every 2 hours|scheduled only|off (how often you check in on your own), "
+        "shortcut Shift + Caps Lock|Ctrl + Alt + K|Ctrl + Shift + Space|Alt + Space, "
+        "activity on|off (local activity memory), quick on|off (Right Ctrl double-tap quick actions), "
+        "dictation on|off (Ctrl+Win+H to dictate in the focused text field), "
+        "builder auto|codex|claude|off (coding handoffs, auto prefers Codex), "
+        "agentalerts on|off (speak when a coding agent is done or blocked, or CI/PR checks finish). It applies at once."
     )

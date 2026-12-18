@@ -1,3 +1,4 @@
+import datetime as dt
 import os
 import subprocess
 import sys
@@ -21,13 +22,14 @@ from PySide6.QtWidgets import (
 )
 
 from . import desktop as win
-from . import launcher, talk, update
+from . import heartbeat, launcher, memory, talk, update
 from .apps import APPS
 from .apps import launch as open_app
 from .art import INK, MINT, Sky, icon, logo
 from .browser import BrowserWindows
 from .catalog import models
 from .drive import Drive
+from .extras import Extras
 from .ghost import Ghost, GhostBridge
 from .ink import Ink, InkBridge
 from .lanes import COLORS, Lanes
@@ -35,7 +37,7 @@ from .listen import warm as warm_speech
 from .live import Live
 from .overlay import Border, Pill, preferences
 from .plan import BACKGROUND, DRIVE, GUIDE, LIMIT, LOCAL_HELP, local_request
-from .providers import CLIENTS, CODEX, HIDDEN, LOCAL, Stopped, account, login
+from .providers import CLIENTS, CODEX, HIDDEN, LOCAL, Stopped, account, ask, login
 from .session import Session
 from .shortcuts import Interrupt
 from .voice import DIRECT, LIVE, WINDOWS, WISPR
@@ -52,9 +54,10 @@ from .widgets import (
     preview,
 )
 from .wispr import FLOW, PAUSE, apply_pause
+from .workspace import describe as describe_window
 
 
-class Window(Drive, Live, QWidget):
+class Window(Drive, Live, Extras, QWidget):
     drive_status = Signal(object, str, str)
     drive_review = Signal(object, object)
     steer_request = Signal(object, object, object)
@@ -67,6 +70,7 @@ class Window(Drive, Live, QWidget):
     finished = Signal(object, object, object)
     accounts = Signal(object)
     model_list = Signal(list)
+    checkin = Signal(str)
 
     def __init__(self):
         super().__init__(None, Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -157,6 +161,7 @@ class Window(Drive, Live, QWidget):
         menu = QMenu(self)
         menu.addAction("Show Windfall", self.to_launcher)
         menu.addAction("Start or stop session", lambda: self.activate())
+        self.setup_extras(menu)
         menu.addAction("Quit", self.close)
         self.tray_menu = menu
         self.tray.setContextMenu(menu)
@@ -166,6 +171,25 @@ class Window(Drive, Live, QWidget):
         self.update_timer.timeout.connect(self.check_updates)
         self.update_timer.start(6 * 3600 * 1000)
         QTimer.singleShot(8000, self.check_updates)
+        # Fold finished days into memory/me.md while Windfall has nothing to do.
+        self.dream_stop = threading.Event()
+        self.dreaming = False
+        self.dream_failed = -1e9
+        self.dream_timer = QTimer(self)
+        self.dream_timer.timeout.connect(self.dream)
+        self.dream_timer.start(20 * 60 * 1000)
+        QTimer.singleShot(2 * 60 * 1000, self.dream)
+        # Check-ins: a local look every 5 minutes; the model only when heartbeat.moment says so.
+        self.seen = heartbeat.Activity()
+        self.checking = False
+        self.check_failed = -1e9
+        self.checkin_said = None  # (monotonic time, message) so the next request can answer it
+        self.checkin.connect(self.say_checkin)
+        self.tray.messageClicked.connect(self.open_checkin)
+        self.pulse_timer = QTimer(self)
+        self.pulse_timer.timeout.connect(self.pulse)
+        self.pulse_timer.start(5 * 60 * 1000)
+        QTimer.singleShot(45 * 1000, self.pulse)
         self.tray.activated.connect(
             lambda why: self.to_launcher() if why == QSystemTrayIcon.Trigger else None
         )
@@ -325,6 +349,123 @@ class Window(Drive, Live, QWidget):
 
         threading.Thread(target=run, daemon=True).start()
 
+    def dream(self):
+        """One background model call that turns past days' notes into me.md."""
+        if (
+            self.dreaming
+            or self.closing
+            or self.work
+            or self.driving
+            or self.client == LOCAL
+            or self.status.get(self.client) in ("Install", "Sign in", "Check login")
+            or time.monotonic() - self.dream_failed < 6 * 3600
+            or not memory.due()
+        ):
+            return
+        self.dreaming = True
+        client, model, stop = self.client, self.model_id(), self.dream_stop
+
+        def run():
+            from .log import log
+
+            try:
+                memory.fold(lambda prompt: ask(client, prompt, None, stop, model))
+                log.info("Memory: folded past days into me.md")
+            except Stopped:
+                pass
+            except Exception as exc:  # noqa: BLE001 - memory must never disturb the app
+                self.dream_failed = time.monotonic()
+                log.warning("Memory: fold failed: %s", exc)
+            finally:
+                self.dreaming = False
+
+        threading.Thread(target=run, daemon=True, name="Dream").start()
+
+    def pulse(self):
+        """Note the app in front, then check in if heartbeat.moment says it's a good time."""
+        if self.closing:
+            return
+        now = dt.datetime.now()
+        try:
+            idle = win.idle_seconds()
+            window = describe_window(win.gui.GetForegroundWindow())
+            quiet = win.do_not_disturb()
+        except Exception:  # noqa: BLE001 - a desktop query must never break the app
+            return
+        if idle < heartbeat.AWAY:
+            self.seen.add(now, window)
+        busy = bool(
+            self.work or self.driving or self.session or self.dreaming or self.checking
+            or self.dictation.busy or QApplication.activeModalWidget() or talk.busy()
+        )
+        if (
+            self.client == LOCAL
+            or self.status.get(self.client) in ("Install", "Sign in", "Check login")
+            or time.monotonic() - self.check_failed < 30 * 60
+        ):
+            return
+        try:
+            reason = heartbeat.moment(now, self.settings.value("checkins", heartbeat.HOURLY), idle, busy, window, quiet, self.seen)
+        except OSError:
+            return
+        if not reason:
+            return
+        self.checking = True
+        client, model, stop = self.client, self.model_id(), self.dream_stop
+
+        def run():
+            from .log import log
+
+            try:
+                prompt, due = heartbeat.prompt(now, self.seen)
+                message = heartbeat.reply(ask(client, prompt, None, stop, model))
+                heartbeat.checked(now, due, message)
+                log.info("Check-in (%s): %s", reason, "spoke" if message else "stayed quiet")
+                if message:
+                    self.checkin.emit(message)
+            except Stopped:
+                pass
+            except Exception as exc:  # noqa: BLE001 - a check-in must never disturb the app
+                self.check_failed = time.monotonic()
+                log.warning("Check-in failed: %s", exc)
+            finally:
+                self.checking = False
+
+        threading.Thread(target=run, daemon=True, name="Check-in").start()
+
+    def say_checkin(self, message):
+        """Show a check-in: in the pill during a session, else as a Windows notification."""
+        if self.closing or self.work or self.driving or self.dictation.busy:
+            return  # the user started something meanwhile; don't talk over it
+        self.checkin_said = (time.monotonic(), message)
+        if self.live:
+            self.pill.add("Windfall", message)
+            return
+        self.tray.showMessage("Windfall", message, QApplication.windowIcon(), 20000)
+        voice = self.settings.value("speak", talk.HIGHER)
+        if voice in talk.VOICES:
+            talk.say(message, voice)
+
+    def open_checkin(self):
+        """The user clicked the notification: open a session so they can answer."""
+        said = self.checkin_said
+        if not said or self.live or self.work:
+            return
+        self.activate()
+        if self.live:
+            self.pill.add("Windfall", said[1])
+
+    def checkin_context(self):
+        """A note for the next request when it may be an answer to a recent check-in."""
+        said, self.checkin_said = self.checkin_said, None
+        if not said or time.monotonic() - said[0] > 30 * 60:
+            return ""
+        minutes = max(1, round((time.monotonic() - said[0]) / 60))
+        return (
+            f"About {minutes} min ago you checked in with the user on your own and said: "
+            f"{said[1]!r}. Their request may be an answer to that."
+        )
+
     def offer_update(self, tag, url):
         if tag == self.offered:
             return
@@ -338,6 +479,12 @@ class Window(Drive, Live, QWidget):
         msg = wt.MSG.from_address(int(message))
         if msg.message == 0x312 and msg.wParam == 78:
             QTimer.singleShot(0, lambda: self.activate(True))
+            return True, 0
+        if msg.message == 0x312 and msg.wParam == 79:  # Right Ctrl double tap (native hooks)
+            QTimer.singleShot(0, self.quick_action)
+            return True, 0
+        if msg.message == 0x312 and msg.wParam == 80:  # Ctrl+Win+H
+            QTimer.singleShot(0, self.toggle_dictation)
             return True, 0
         return False, 0
 
@@ -356,7 +503,9 @@ class Window(Drive, Live, QWidget):
 
     def closeEvent(self, event):
         self.closing = True
+        self.dream_stop.set()
         self.halt()
+        self.extras_close()
         self.pill.reset()
         self.tray.hide()
         if self.caps:
@@ -785,7 +934,7 @@ class Window(Drive, Live, QWidget):
             self.notice.setText(message)
 
     def run(self, audio=None):
-        if self.work:
+        if self.work or self.dictation.busy:
             return
         if self.listening:
             self.pause_voice()
@@ -1129,9 +1278,13 @@ class Window(Drive, Live, QWidget):
             self.pill.status("Checking the result…", True)
 
     def halt(self):
+        if self.dictation.busy:
+            self.dictation.cancel()
         self.stop_steering()
         self.next_voice = None
         self.lanes.set()
+        for lane in self.lanes.active.values():
+            self.lane_finished(lane.task, None, None, True)
         self.lanes.active.clear()
         self.release_hud()
         self.consent.clear()

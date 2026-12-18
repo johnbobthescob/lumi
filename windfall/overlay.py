@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import notes, screens, talk
+from . import heartbeat, memory, notes, screens, talk
 from .art import INK, badge, icon
 from .config import WORKSPACES
 from .lanes import COLORS
@@ -719,7 +719,16 @@ def preferences(w):
         d.accept()
 
     d.body.addWidget(button("Save settings", save, "", "primary"))
-    d.body.addWidget(button("Your notes", lambda: edit_notes(d), "", tip="Rules Windfall follows, everywhere or in one app"))
+    personal = box(None)
+    personal.addWidget(button("Your notes", lambda: edit_notes(d), "", tip="Rules Windfall follows, everywhere or in one app"), 1)
+    personal.addWidget(button("Memory and check-ins", lambda: edit_memory(d, s), "", tip="What Windfall knows about you, and when it speaks up on its own"), 1)
+    d.body.addLayout(personal)
+    if hasattr(w, "open_view"):
+        extra = box(None)
+        extra.addWidget(button("What it knows", lambda: (d.reject(), w.open_view("knowledge")), "", tip="The knowledge folder Windfall builds from your days"), 1)
+        extra.addWidget(button("Routines", lambda: (d.reject(), w.open_routines()), "", tip="Markdown routines Windfall runs on a schedule"), 1)
+        extra.addWidget(button("Test & repair", lambda: (d.reject(), w.show_doctor()), "", tip="Check every part of Windfall and fix what it can"), 1)
+        d.body.addLayout(extra)
     d.body.addWidget(button("Models and accounts", lambda: (d.reject(), w.connections()), "cpu"))
     d.exec()
 
@@ -745,4 +754,82 @@ def edit_notes(parent):
         d.accept()
 
     d.body.addWidget(button("Save notes", save, "", "primary"))
+    d.exec()
+
+
+def edit_memory(parent, settings):
+    """memory/me.md, what Windfall has learned about the user, and how often it checks in."""
+    d = Sheet(parent, "Memory and check-ins")
+    d.setStyleSheet(
+        "QComboBox {background:#203048; padding:6px; border:1px solid #3e5169; border-radius:7px;} QComboBox QAbstractItemView {background:#152338; selection-background-color:#31536a;}"
+    )
+    line = box(None)
+    line.addWidget(label("Check-ins", "secondary"))
+    line.addStretch()
+    often = QComboBox()
+    often.addItems(list(heartbeat.CHOICES))
+    often.setCurrentText(settings.value("checkins", heartbeat.HOURLY))
+    often.setToolTip(
+        "How often Windfall glances at which app you're in and speaks up if something's worth a word. "
+        "It stays quiet when you're away, fullscreen, presenting or in a meeting. Scheduled check-ins always run."
+    )
+    line.addWidget(often)
+    d.body.addLayout(line)
+    d.info("What Windfall knows about you. It reads this at the start of every chat and, while idle, "
+           "adds what it learns from each day's requests. Edit or delete anything.")
+    editor = QPlainTextEdit()
+    editor.setPlainText(memory.read_me() or memory.HEADER)
+    editor.setMinimumSize(460, 240)
+    editor.setStyleSheet("background:#152338; border:1px solid #3e5169; border-radius:7px; padding:6px;")
+    d.body.addWidget(editor)
+    status = d.info(f"Daily notes are kept for {memory.KEEP_DAYS} days.")
+    status.setToolTip(str(memory.folder()))
+
+    def save():
+        try:
+            memory.write_me(editor.toPlainText())
+        except OSError as exc:
+            status.setText(f"Couldn't save: {exc}")
+            return
+        settings.setValue("checkins", often.currentText())
+        d.accept()
+
+    def forget():
+        try:
+            memory.forget()
+        except OSError as exc:
+            status.setText(f"Couldn't clear it: {exc}")
+            return
+        d.accept()
+
+    d.body.addWidget(button("Save", save, "", "primary"))
+    more = box(None)
+    more.addWidget(button("What to keep an eye on", lambda: edit_watch(d), "", tip="What check-ins watch for, and scheduled ones"), 1)
+    more.addWidget(button("Forget everything", forget, "", tip="Clears the profile, daily notes and past check-ins"), 1)
+    d.body.addLayout(more)
+    d.exec()
+
+
+def edit_watch(parent):
+    """A plain editor for memory/watch.md, what check-ins look out for."""
+    d = Sheet(parent, "What to keep an eye on")
+    d.info("Windfall checks in now and then and stays quiet unless one of these is worth a word. "
+           "Add a time for a scheduled check-in: “08:30 every day: …” or “2026-12-24 09:00: …”. "
+           "You can also just say “remind me at 5 to stretch”.")
+    editor = QPlainTextEdit()
+    editor.setPlainText(heartbeat.read_watch())
+    editor.setMinimumSize(460, 240)
+    editor.setStyleSheet("background:#152338; border:1px solid #3e5169; border-radius:7px; padding:6px;")
+    d.body.addWidget(editor)
+    status = d.info("")
+
+    def save():
+        try:
+            heartbeat.write_watch(editor.toPlainText())
+        except OSError as exc:
+            status.setText(f"Couldn't save: {exc}")
+            return
+        d.accept()
+
+    d.body.addWidget(button("Save", save, "", "primary"))
     d.exec()

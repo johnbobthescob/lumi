@@ -1,5 +1,6 @@
 """Qt integration for automatic desktop control, interruption and one-step review."""
 
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -7,7 +8,7 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import Qt, QTimer
 
 from . import desktop as win
-from . import screens, talk
+from . import memory, screens, talk
 from .browser import BrowserDesk
 from .catalog import FAST_FREE
 from .codex import Conversation
@@ -26,6 +27,11 @@ from .wispr import API, FLOW, PAUSE, FlowTurn, apply_pause, stream
 from .workspace import Desktop
 
 __all__ = ["Drive", "Review", "is_stop"]
+
+# "Check yourself": open Test & repair instead of asking the model.
+SELF_CHECK = re.compile(
+    r"(?:please )?(?:check|test|diagnose) yourself[.!?]?|run (?:a )?(?:self[- ]check|diagnostics?)[.!?]?", re.IGNORECASE
+)
 
 
 @dataclass
@@ -110,6 +116,8 @@ class Drive:
         try:
             if key == "shortcut" and not self.register(value):
                 raise RuntimeError("That shortcut is taken by another app. Try a different one.")
+            if key == "dictation":
+                self.extra_setting(key, value)
             self.settings.setValue(key, value)
             later = False
             if key == "pause":
@@ -126,6 +134,8 @@ class Drive:
                     talk.hush()
             elif key in ("screen", "workspace"):
                 later = True
+            elif key in ("activity", "quick", "builder") and hasattr(self, "extra_setting"):
+                self.extra_setting(key, value)
             if key in ("color", "style", "opacity") and self.driving is not None:
                 self.border.apply(self.pill.active_screen, self.settings)
             if key in ("color", "corner"):
@@ -150,6 +160,9 @@ class Drive:
             self.review_dialog = None
 
     def start_drive(self, text, audio):
+        if not audio and SELF_CHECK.fullmatch((text or "").strip()):
+            self.show_doctor(spoken=True)
+            return
         if not self.authorize_display():
             if self.live:
                 self.pause_voice()
@@ -177,6 +190,9 @@ class Drive:
         first = self.work is None
         browser = self.lanes.browser  # a setting change can't give a running lane the real mouse
         task = Task(text, self.client, self.model_id(), audio=audio, instant=not browser)
+        if hasattr(self, "services_for_task"):
+            task.services = self.services_for_task(task, name)
+            task.knowledge = self.knowledge_for
         if moved:
             task.where = "Windfall just switched to its own browser because the user wants to keep working meanwhile."
         elif not browser:
@@ -185,6 +201,10 @@ class Drive:
                 "If they want you to work while they work, set workspace browser (your own Brave window and "
                 "pointer) and tell them it starts from their next request. Never say you can't work alongside them."
             )
+        if name == PRIMARY and hasattr(self, "checkin_context"):
+            said = self.checkin_context()
+            if said:
+                task.where = "\n\n".join(filter(None, [said, task.where]))
         self.lanes.start(name, task)
         if first:
             self.work = self.lanes
@@ -339,6 +359,9 @@ class Drive:
             self.listen_while_driving(self.driving)
 
     def route_voice(self, value):
+        if hasattr(self, "builder") and re.fullmatch(r"(stop|cancel) (the |my )?build[.!?]?", value.strip(), re.IGNORECASE):
+            self.pill.add("Windfall", self.builder.cancel())
+            return
         action, name, text = route(value, self.lanes.active, self.lanes.browser)
         if action == "notice":
             self.pill.status(text, True)
@@ -494,13 +517,22 @@ class Drive:
         del self.lanes.active[name]
         self.pointers[name].hide()
         stopped = task.stop.is_set() or isinstance(error, Stopped) or (result and result.verb == "stop")
+        if hasattr(self, "lane_finished"):
+            self.lane_finished(task, result, error, stopped)
         if not stopped and not error:
             self.previous[name] = f"User: {task.text[:1200]}\nAssistant: {result.message[:1200]}"
+            said = task.transcript or task.text
+            if said != "Voice message":  # audio the model never transcribed says nothing
+                memory.note(said, result.message, name)
             if task.added:
                 # A late correction belongs to this same chat and window.
                 self.pill.add(name, result.message)
                 self.start_lane(name, " ".join(task.added))
                 return
+        if error and not stopped:
+            said = task.transcript or task.text
+            if said != "Voice message":
+                memory.note(said, f"Failed: {error}", name)  # check-ins can offer another try
         if self.driving:
             message = "Stopped" if stopped else str(error)[:400] if error else result.message
             self.pill.add(name, message)
@@ -536,6 +568,7 @@ class Drive:
             self.pill.status("Paused")
         else:
             self.pill.previous = self.previous[name]
+            self.voice_lane = name if self.lanes.browser else None  # each agent has its own voice
             self.pill_result(result.message)
             if self.listening:
                 self.pill.status("Listening")

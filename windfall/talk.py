@@ -140,8 +140,14 @@ def sentences(text):
     return [p for p in merged if p.strip()]
 
 
-def say(text, choice):
-    """Speak `text` in the background, cutting off anything still being said."""
+LANE_VOICE = {"Orange": 2}  # Orange speaks in a neighbouring style of the same register as Blue
+
+
+def say(text, choice, lane=None):
+    """Speak `text` in the background, cutting off anything still being said.
+
+    `lane` ("Blue", "Orange") picks that agent's own voice, so two agents
+    never sound alike."""
     hush()
     if choice not in VOICES or not ready():
         if choice in VOICES:
@@ -155,7 +161,8 @@ def say(text, choice):
     _spoken.append((time.monotonic(), set(_words(text))))
     del _spoken[:-4]
     stop = threading.Event()
-    thread = threading.Thread(target=_speak, args=(text, VOICES[choice], stop), daemon=True, name="Windfall speech")
+    sid = VOICES[choice] + LANE_VOICE.get(lane, 0)
+    thread = threading.Thread(target=_speak, args=(text, sid, stop), daemon=True, name="Windfall speech")
     with _lock:
         _current["stop"], _current["thread"] = stop, thread
     thread.start()
