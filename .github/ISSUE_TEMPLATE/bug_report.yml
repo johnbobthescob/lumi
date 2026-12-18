@@ -1,0 +1,60 @@
+name: Bug report
+description: Something isn't working as expected
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+      placeholder: When I said "...", Lumi ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Press Shift + Caps Lock
+        2. Say "..."
+        3. See error
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Lumi & Windows version
+      placeholder: "e.g. Lumi 0.6.0 (installer) on Windows 11 24H2"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: AI provider
+      options:
+        - Codex CLI
+        - Claude Code
+        - Local only / not signed in yet
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Its own browser (default)
+        - Whole screen
+        - Coding-agent handoff / MCP
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Test & repair output or logs (optional)
+      description: Open Settings -> Test & repair and paste the report (it omits paths and secrets). Please remove any personal info before pasting snippets from lumi.log.
+      render: text

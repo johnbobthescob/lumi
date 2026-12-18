@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img">
+  <title>Lumi · Shuttle</title>
+  <g fill="none" stroke-width="8" stroke-linecap="round">
+    <path stroke="#3D5A80" d="M6 72C19 48 40 98 59 47"/>
+    <path stroke="#D9733B" d="M14 89C43 89 15 56 41 47"/>
+  </g>
+  <g transform="translate(55 33) rotate(-37)">
+    <path fill="#593624" d="M-45-2H45V3Q45 5 43 6C25 18 23 19 0 19S-25 18-43 6Q-45 5-45 3Z"/>
+    <path fill="#D4A36D" d="M-44-4C-26-16-24-17 0-17S26-16 44-4Q46-2 44 0C26 12 24 13 0 13S-26 12-44 0Q-46-2-44-4Z"/>
+    <rect x="-25" y="-10" width="50" height="16" rx="8" fill="#40291D"/>
+    <rect x="-14" y="-6.5" width="28" height="9" rx="4.5" fill="#F6E5C9"/>
+  </g>
+</svg>

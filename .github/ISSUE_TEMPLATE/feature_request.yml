@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest an improvement or workflow idea
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or workflow is this for?
+      placeholder: I often want to ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Lumi to do?
+      placeholder: Describe the voice command, setting, or behavior you'd expect.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Extra context (optional)
+      description: Screenshots, examples, or alternatives you've tried.
