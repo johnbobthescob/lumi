@@ -12,9 +12,10 @@ from dataclasses import dataclass
 
 import win32process
 from comtypes import COMError
-from PIL import ImageGrab, ImageStat
+from PIL import Image, ImageChops, ImageGrab, ImageStat
 
 from . import desktop as win
+from . import elements, launcher
 from .apps import process_path
 from .freefall.gate import diff_score, downscale, thumbnail
 from .pilot import PROTECTED, Changed
@@ -50,7 +51,9 @@ class View:
     title: str
     buttons: dict
     windows: dict
+    elements: tuple = ()
     position = win.Frame.position
+    note = ""  # extra guidance for the model about where it is working
     area = None
     full_size = None
 
@@ -193,16 +196,53 @@ def list_windows(rect):
     return {i: w for i, w in enumerate(found[:24], 1)}
 
 
+MAX_ELEMENTS = 40
+
+
+def visibly_different(a, b, size=(320, 180), level=28, pixels=10):
+    """True when at least `pixels` pixels of two frames differ clearly."""
+    if a is None or b is None:
+        return True
+    a = a.convert("L").resize(size, Image.Resampling.BILINEAR)
+    b = b.convert("L").resize(size, Image.Resampling.BILINEAR)
+    histogram = ImageChops.difference(a, b).histogram()
+    return sum(histogram[level:]) >= pixels
+
+
+def centre_of(hwnd):
+    l, t, r, b = win.gui.GetWindowRect(hwnd)
+    return (l + r) // 2, (t + b) // 2
+
+
+def move_onto(hwnd, rect):
+    """Move a top-level window onto the display `rect` and maximise it there."""
+    if inside(rect, *centre_of(hwnd)):
+        return False
+    if win.gui.IsIconic(hwnd) or win.user.IsZoomed(hwnd):
+        win.gui.ShowWindow(hwnd, 9)  # restore first, or Windows keeps the old monitor
+    l, t, r, b = rect
+    win.gui.SetWindowPos(hwnd, 0, l + 40, t + 40, max(200, r - l - 80), max(150, b - t - 80), 0x14)
+    win.gui.ShowWindow(hwnd, 3)
+    return True
+
+
 class Desktop:
-    def __init__(self):
-        self.rect = (0, 0, win.user.GetSystemMetrics(0), win.user.GetSystemMetrics(1))
+    def __init__(self, ink=None, color="#7CF0B4", rect=None):
+        self.ink = ink
+        self.color = color
+        main = (0, 0, win.user.GetSystemMetrics(0), win.user.GetSystemMetrics(1))
+        self.rect = tuple(rect) if rect else main
+        self.main = self.rect == main  # a second display needs a virtual-screen grab
         self.end = threading.Event()
         self.latest = None
         self.lock = threading.Lock()
         self.sample_soon = threading.Event()
+        self.looked = time.monotonic()
+        self.prefer = ""  # the last thing found; listed first in the next look
+        self.lent = None  # the user's window while a keyboard step borrows focus
 
     def grab(self):
-        image = ImageGrab.grab(bbox=self.rect, all_screens=False)
+        image = ImageGrab.grab(bbox=self.rect, all_screens=not self.main)
         if image.size != (self.rect[2] - self.rect[0], self.rect[3] - self.rect[1]):
             raise RuntimeError("The display changed size. Start a new session.")
         return downscale(image, 1440)
@@ -239,15 +279,87 @@ class Desktop:
     def windows(self):
         return list_windows(self.rect)
 
+    def front(self, stop):
+        """Give keyboard focus back to the user's app if Windfall holds it.
+
+        The pill takes focus to receive voice dictation; keys sent then would
+        land in Windfall itself. EnumWindows runs front to back and skips our
+        own windows, so the first visible entry is the app the user was in.
+        """
+        hwnd = win.gui.GetForegroundWindow()
+        if hwnd and belongs(hwnd) != os.getpid():
+            return
+        target = self.working_window()
+        if target:
+            bring(target, stop)
+
+    def working_window(self):
+        """The window Windfall works in: the one in front, or on a second
+        display the topmost window there (the user may be busy on the main one)."""
+        hwnd = win.gui.GetForegroundWindow()
+        try:
+            mine = hwnd and belongs(hwnd) != os.getpid() and inside(self.rect, *centre_of(hwnd))
+        except win.gui.error:
+            mine = False
+        if mine or (self.main and hwnd and belongs(hwnd) != os.getpid()):
+            return hwnd
+        return next((w.hwnd for w in list_windows(self.rect).values() if not w.minimized), 0)
+
+    def borrow(self, stop):
+        """On a second display, take keyboard focus for a keyboard step.
+
+        Windows has one keyboard focus. Windfall only acts after you have left
+        the keyboard and mouse alone for a moment, takes focus for the step,
+        and gives it back right after (see give_back).
+        """
+        if self.main:
+            return
+        hwnd = win.gui.GetForegroundWindow()
+        target = self.working_window()
+        if not target or hwnd == target:
+            return
+        if hwnd and belongs(hwnd) != os.getpid() and self.lent is None:
+            self.lent = hwnd
+        bring(target, stop)
+
+    def give_back(self, stop):
+        lent, self.lent = self.lent, None
+        if lent and win.gui.IsWindow(lent) and win.gui.GetForegroundWindow() != lent:
+            try:
+                bring(lent, stop)
+            except (RuntimeError, win.gui.error):
+                pass  # Windows refused; the user's next click brings it back
+
+    def touched(self):
+        """True if the user used the mouse or keyboard since the last look."""
+        return win.PHYSICAL[0] > self.looked
+
+    def wait_for_user(self, stop, quiet=1.2):
+        """Hold off until the user has left the mouse and keyboard alone."""
+        while time.monotonic() - win.PHYSICAL[0] < quiet:
+            stop.wait(0.05)
+            check(stop)
+
     def observe(self, stop):
         check(stop)
+        self.wait_for_user(stop)
+        self.looked = time.monotonic()
+        self.front(stop)
         cached = self.latest
         if not cached or time.monotonic() - cached[0] > 0.15 or cached[1] != win.gui.GetForegroundWindow():
             cached = self.sample()
         _, hwnd, image = cached
+        if not self.main:
+            hwnd = self.working_window()
         if max(ImageStat.Stat(image.resize((64, 36))).stddev) < 2:
             raise RuntimeError("The screen is blank or locked.")
-        return View(image, self.rect, hwnd, describe(hwnd), {}, self.windows())
+        controls = ()
+        try:
+            if hwnd and belongs(hwnd) != os.getpid():
+                controls = tuple(elements.snapshot(hwnd, self.rect, image.size, 0.12, self.prefer)[:MAX_ELEMENTS])
+        except Exception:  # noqa: BLE001 - the table is optional; pixels still work
+            controls = ()
+        return View(image, self.rect, hwnd, describe(hwnd), {}, self.windows(), controls)
 
     def foreground(self):
         hwnd = win.gui.GetForegroundWindow()
@@ -262,8 +374,13 @@ class Desktop:
             if not item or not win.gui.IsWindow(item.hwnd):
                 raise RuntimeError(f"There's no window {act.number}. Look again.")
             return item.title
+        if act.verb in ("draw", "find"):
+            return ""
+        if act.element is not None and not elements.still_valid(act.element, view.hwnd):
+            raise Changed(f"Control #{act.element.id} moved or closed.")
         if act.verb == "open":
-            return "Start search: " + act.text
+            entry = launcher.find(act.text)
+            return ("Start menu: " + entry[0]) if entry else ("Start search: " + act.text)
         if act.point:
             labels = []
             for point in (act.point, act.end):
@@ -279,6 +396,8 @@ class Desktop:
                 except (OSError, COMError):
                     labels.append("")
             return " → ".join(labels)
+        self.borrow(stop)
+        self.front(stop)
         hwnd, app = self.foreground()
         if act.verb == "go":
             if app not in BROWSERS:
@@ -306,6 +425,13 @@ class Desktop:
         raise Changed("A key or mouse button is held down.")
 
     def execute(self, view, act, expected, stop):
+        try:
+            return self._execute(view, act, expected, stop)
+        finally:
+            if self.lent:
+                self.give_back(stop)
+
+    def _execute(self, view, act, expected, stop):
         check(stop)
         self.release(stop)
         if act.verb == "switch":
@@ -315,8 +441,27 @@ class Desktop:
             except RuntimeError as exc:
                 raise Changed("Windows kept it in the background. Try clicking it on the taskbar.") from exc
             return "now in front"
+        if act.verb == "draw":
+            if not self.ink:
+                raise RuntimeError("Drawing isn't available here.")
+            shapes = []
+            for shape in act.shapes:
+                item = dict(shape)
+                for kx, ky in (("x", "y"), ("x2", "y2")):
+                    if kx in item:
+                        item[kx], item[ky] = view.position((item[kx], item[ky]))
+                if "w" in item:
+                    x2, y2 = view.position((shape["x"] + shape["w"], shape["y"] + shape["h"]))
+                    item["w"], item["h"] = x2 - item["x"], y2 - item["y"]
+                if "r" in item:
+                    item["r"] = view.position((shape["x"] + shape["r"], shape["y"]))[0] - item["x"]
+                shapes.append(item)
+            self.ink.draw(shapes, self.color, 8)
+            return "shown to the user"
         if act.verb == "open":
             return self.launch(act.text, stop)
+        if act.verb == "find":
+            return self.find(view, act.text)
         if act.verb == "go":
             hwnd, _ = self.foreground()
             press("ctrl+l")
@@ -333,6 +478,23 @@ class Desktop:
                 self.foreground()
             press(act.text)
             return ""
+        if act.verb == "keys":
+            hwnd, _ = self.foreground()
+            combos = act.text.split()
+            for i, combo in enumerate(combos):
+                check(stop)
+                if self.touched():
+                    raise Changed(f"You used the mouse or keyboard after {i} of {len(combos)} keys, so I paused.")
+                if win.gui.GetForegroundWindow() != hwnd:
+                    raise RuntimeError(f"Focus moved after {i} of {len(combos)} keys, so I stopped.")
+                press(combo)
+                if act.number and i < len(combos) - 1:
+                    stop.wait(act.number / 1000)
+            return ""
+        if act.verb == "click" and act.element is not None:
+            note = self.press(view, act.element)
+            if note:
+                return note
         xy = view.position(act.point)
         glide(xy, stop)
         if act.verb == "move":
@@ -359,7 +521,78 @@ class Desktop:
             win.send([win.mouse(2), win.mouse(4)])
         return ""
 
+    def press(self, view, element):
+        """Press a listed control in a desktop app without the mouse.
+
+        Websites keep real mouse clicks: they look like a person to the page.
+        """
+        try:
+            app, _ = safe_window(view.hwnd)
+        except (Changed, win.gui.error):
+            return None
+        if app in BROWSERS:
+            return None
+        return elements.press(element, view.hwnd)
+
+    def find(self, view, text):
+        hwnd = view.hwnd
+        if not hwnd or belongs(hwnd) == os.getpid():
+            raise RuntimeError("No app window is in front to search.")
+        safe_window(hwnd)
+        found = elements.find(hwnd, text)
+        if not found:
+            self.prefer = ""
+            raise RuntimeError(f"Nothing named {text!r} in this window. Try other words, or scroll and look.")
+        role, name, away, scrolled = found
+        self.prefer = name
+        where = "scrolled it into view" if scrolled else ("it is out of view; scroll to it" if away else "it is on screen")
+        return f"found {role} {name!r}; {where}"
+
     def launch(self, name, stop):
+        entry = launcher.find(name)
+        if entry:
+            try:
+                return self.launch_indexed(*entry, stop)
+            except OSError:
+                pass  # fall back to Windows Search below
+        return self.launch_search(name, stop)
+
+    def launch_indexed(self, label, app_id, stop):
+        """Focus the app if it is already open, else start it from the Start menu index."""
+        exe = launcher.exe_name(app_id)
+        want = label.casefold()
+        first = (launcher.words(label) or [""])[0]
+        windows = list_windows(self.rect)
+        for item in windows.values():
+            proc = process_path(item.pid)
+            pname = proc.name.lower() if proc else ""
+            title = item.title.casefold()
+            stem = pname[:-4]
+            if (
+                (exe and pname == exe)
+                or (stem and (stem == "".join(launcher.words(label)) or (len(first) >= 4 and stem == first)))
+                or (pname == "applicationframehost.exe" and (title == want or title.startswith(want + " ")))
+            ):
+                bring(item.hwnd, stop)
+                return f"switched to the open {label} window"
+        before = {w.hwnd for w in windows.values()}
+        launcher.start(app_id)
+        began = time.monotonic()
+        while time.monotonic() - began < 6:
+            stop.wait(0.05)
+            check(stop)
+            h = win.gui.GetForegroundWindow()
+            try:
+                app, title = safe_window(h)
+            except (RuntimeError, Changed, win.gui.error):
+                continue
+            if app in SEARCH_HOSTS or not title:
+                continue
+            if h not in before or (exe and app == exe) or title.casefold().startswith(want):
+                return self.arrived(h, f"now showing {app} • {title}")
+        return "unconfirmed: the app may still be opening"
+
+    def launch_search(self, name, stop):
         before = win.gui.GetForegroundWindow()
         chord(91, 83)  # Win + S
         host = None
@@ -394,8 +627,47 @@ class Desktop:
             # Single-instance apps (a running browser, Notepad tabs) may
             # reuse the window that was already in front.
             if app not in SEARCH_HOSTS and title and (h != before or time.monotonic() - began > 1.2):
-                return f"now showing {app} • {title}"[:120]
+                return self.arrived(h, f"now showing {app} • {title}")
         return "unconfirmed: the app may still be opening"
+
+    def arrived(self, hwnd, note):
+        """An app opened. On a second display, bring its window over to Windfall's screen."""
+        if not self.main:
+            try:
+                if move_onto(hwnd, self.rect):
+                    note += " (moved onto Windfall's screen)"
+            except win.gui.error:
+                pass
+        return note[:140]
+
+    def baseline(self):
+        """A fresh frame to compare against after a click or Enter."""
+        try:
+            return self.sample()[2]
+        except Exception:  # noqa: BLE001 - no baseline means no check
+            return None
+
+    def reacted(self, before, stop, wait=1.0):
+        """True as soon as the screen visibly differs from `before`; False if
+        nothing changed within `wait` seconds (the click or Enter did nothing).
+
+        Sensitive on purpose: a ticked box or a moved caret counts, so a
+        False really means nothing happened. Our pill and border are excluded
+        from capture, so they never count as a change.
+        """
+        began = time.monotonic()
+        self.sample_soon.set()
+        try:
+            while time.monotonic() - began < wait:
+                stop.wait(0.04)
+                check(stop)
+                latest = self.latest
+                if latest and latest[0] >= began and visibly_different(before, latest[2]):
+                    return True
+            latest = self.latest
+            return bool(latest and visibly_different(before, latest[2]))
+        finally:
+            self.sample_soon.clear()
 
     def settle(self, stop, acted):
         """Wait for the screen to stop changing, using local frames only.

@@ -1,5 +1,6 @@
 """No computer input, capture or network calls."""
 
+import dataclasses
 import json
 
 import pytest
@@ -245,3 +246,147 @@ def test_unconfirmed_launch_is_rechecked(view):
     )
     assert len(chat.prompts) == 2 and "unconfirmed" in chat.prompts[1]
     assert result.message == "Brave is open now."
+
+
+def test_a_click_that_changes_nothing_is_not_done(view):
+    class Dead(FakeDesk):
+        def __init__(self, view):
+            super().__init__(view)
+            self.checks = []
+
+        def baseline(self):
+            return "fresh"
+
+        def reacted(self, before, stop, wait):
+            self.checks.append(before)
+            return len(self.checks) > 1  # the first click does nothing, the second works
+
+    desk = Dead(view)
+    result, chat, _ = run(
+        [
+            [{"do": "type", "text": "cats"}, {"do": "key", "keys": "enter"}, {"say": "Searched.", "next": "done"}],
+            [{"do": "click", "x": 10, "y": 10}, {"say": "Clicked search.", "next": "done"}],
+        ],
+        desk,
+    )
+    assert len(chat.prompts) == 2 and "No visible screen change after key enter" in chat.prompts[1]
+    assert desk.checks == ["fresh", view.image]  # Enter after typing needs a fresh "before" frame
+    assert result.message == "Clicked search."
+
+
+def test_key_sequences():
+    act = parse_line({"do": "keys", "seq": ["Up", "arrowleft", "down"], "gap": 40}, SIZE)
+    assert (act.verb, act.text, act.number) == ("keys", "up left down", 40)
+    assert act.label() == "keys up left down 40" and act.describe() == "Pressing 3 keys"
+    assert act.stale and not Action("keys", text="left right").stale
+    assert parse_line({"do": "key", "keys": ["up", "up"]}, SIZE).verb == "keys"
+    assert parse_line({"do": "keys", "seq": "up down"}, SIZE).number == 60
+    for bad in ({"do": "keys", "seq": []}, {"do": "keys", "seq": ["up"] * 61},
+                {"do": "keys", "seq": ["up", "win+r"]}, {"do": "keys", "seq": ["up"], "gap": 5000}):
+        with pytest.raises(ValueError):
+            parse_line(bad, SIZE)
+    assert review_reason(Action("keys", text="up shift+delete"), "Files")
+
+
+class Board(FakeDesk):
+    """A screen that changes after every batch, like a game."""
+
+    def observe(self, stop):
+        shade = len(self.done) * 40 % 256
+        return dataclasses.replace(self.view, image=Image.new("RGB", SIZE, (shade, shade, shade)))
+
+
+def test_repeated_moves_are_fine_while_the_screen_changes(view):
+    moves = [{"do": "keys", "seq": ["down", "left"]}, {"say": "", "next": "look"}]
+    desk = Board(view)
+    result, _, _ = run([moves] * 5 + [[{"say": "Game over.", "next": "done"}]], desk)
+    assert result.message == "Game over." and len(desk.done) == 5
+
+
+def test_repeated_moves_without_change_give_up(view):
+    moves = [{"do": "keys", "seq": ["down", "left"]}, {"say": "", "next": "look"}]
+    with pytest.raises(RuntimeError, match="repeating"):
+        run([moves] * 5, FakeDesk(view))
+
+
+def test_countdown_vs_explicit_approval():
+    from windfall.pilot import countdown
+
+    assert countdown(Action("click", point=(1, 1)), "Send") == 4
+    assert countdown(Action("type", text="hi", risk="confirm"), "Message") == 4
+    assert countdown(Action("click", point=(1, 1)), "Place order") == 0
+    assert countdown(Action("click", point=(1, 1)), "Delete forever") == 0
+    assert countdown(Action("keys", text="down shift+delete"), "Files") == 0
+
+
+def test_user_input_pauses_instead_of_acting(view):
+    class Busy(FakeDesk):
+        hits = 0
+
+        def touched(self):
+            self.hits += 1
+            return self.hits == 1  # user moved the mouse before the first action only
+
+    desk = Busy(view)
+    statuses = []
+    chat = FakeChat([
+        [{"do": "click", "x": 5, "y": 5}, {"say": "", "next": "done"}],
+        [{"do": "click", "x": 6, "y": 6}, {"say": "Done.", "next": "done"}],
+    ])
+    result = Task("x", CODEX, "terra", conversation=chat).run(desk, lambda s, t: statuses.append(s), None)
+    assert desk.done == ["click 6 6"] and result.message == "Done."
+    assert "Paused while you use the PC" in statuses and "used the mouse or keyboard" in chat.prompts[1]
+
+
+def test_words_added_mid_task_reach_the_next_turn(view):
+    chat = FakeChat([
+        [{"do": "click", "x": 5, "y": 5}, {"say": "", "next": "look"}],
+        [{"say": "Switched to the blue one.", "next": "done"}],
+    ])
+    task = Task("Click the red button", CODEX, "terra", conversation=chat)
+    desk = FakeDesk(view)
+    real = desk.execute
+
+    def execute(view, act, target, stop):
+        task.steer("actually the blue one")  # no turn running: queued for the next one
+        return real(view, act, target, stop)
+
+    desk.execute = execute
+    result = task.run(desk, lambda *a: None, None)
+    assert result.message == "Switched to the blue one."
+    assert 'The user added while you were working: "actually the blue one"' in chat.prompts[1]
+    assert task.added == []
+
+
+def test_refused_steer_and_late_words():
+    from windfall.codex import Conversation
+
+    conv = Conversation("terra")
+    conv.steers = {7: "make it louder"}
+    assert conv.settle_steer({"id": 7, "error": {"message": "no active turn"}})
+    assert conv.missed == ["make it louder"] and not conv.settle_steer({"id": 8, "result": {}})
+    task = Task("x", CODEX, "terra", conversation=conv)
+    assert task.collect_added() == ["make it louder"] and conv.missed == []
+
+
+def test_click_by_control_id_and_drawing():
+    from windfall.elements import Element
+    from windfall.pilot import context
+
+    send = Element(12, "button", "Send", "", (0, 0, 10, 10), (300, 200), (1,))
+    act = parse_line({"do": "click", "id": 12}, SIZE, (send,))
+    assert act.point == (300, 200) and act.element is send and act.label() == "click #12"
+    with pytest.raises(ValueError):
+        parse_line({"do": "click", "id": 13}, SIZE, (send,))
+    draw = parse_line({"do": "point", "id": 12, "label": "Here"}, SIZE, (send,))
+    assert draw.verb == "draw" and draw.shapes == ({"kind": "ring", "x": 300, "y": 200, "label": "Here"},)
+    assert not draw.stale and review_reason(draw, "") == ""
+    arrow = parse_line({"do": "draw", "shapes": [{"kind": "arrow", "x": 1, "y": 2, "x2": 30, "y2": 40},
+                                                {"kind": "label", "x": 5, "y": 5, "text": "Step 1"}]}, SIZE)
+    assert arrow.shapes[1] == {"kind": "label", "x": 5, "y": 5, "text": "Step 1"}
+    for bad in ({"do": "draw", "shapes": []}, {"do": "draw", "shapes": [{"kind": "blob", "x": 1, "y": 1}]},
+                {"do": "draw", "shapes": [{"kind": "label", "x": 1, "y": 1}]}, {"do": "point", "x": 5000, "y": 1}):
+        with pytest.raises(ValueError):
+            parse_line(bad, SIZE)
+    v = View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 9, "x", {}, {}, (send,))
+    assert '#12 button "Send" (300,200)' in context(v, "send it", [], True)

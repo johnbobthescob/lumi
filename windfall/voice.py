@@ -14,6 +14,7 @@ from array import array
 from .providers import check
 from .speech import listen
 
+LIVE = "Windfall live · on device (fastest)"
 DIRECT = "Codex • direct audio"
 WINDOWS = "Windows · on device"
 WISPR = "Wispr Flow · dictate into pill"
@@ -57,7 +58,59 @@ def transcribe(audio, stop):
     return text
 
 
+_FINISH_TRIED = []  # try the optional finishing model's download once per run
+
+
+def live(stop, report):
+    """One utterance with the on-device streaming recognizer; words appear as you speak."""
+    import threading
+
+    from . import listen
+    from .wispr import PAUSE
+
+    if not listen.ready() or (not listen.finish_ready() and not _FINISH_TRIED):
+        _FINISH_TRIED.append(True)
+
+        def progress(got, total):
+            report(f"Getting speech model {got * 100 // max(total, 1)}%")
+
+        report("Getting speech model…")
+        try:
+            listen.download(progress, stop)
+        except InterruptedError:
+            check(stop)
+            raise
+        except (OSError, ValueError) as exc:
+            # The finishing model is a bonus; the live model is required.
+            if not listen.ready():
+                raise RuntimeError("Couldn't download the live speech model. Check your connection.") from exc
+    done = threading.Event()
+    heard = []
+
+    class Until:
+        def is_set(self):
+            return stop.is_set() or done.is_set()
+
+    def partial(text):
+        if text:
+            words = text if len(text) < 60 else "…" + text[-58:]
+            report(f"“{words}”")
+
+    def final(text):
+        heard.append(text)
+        done.set()
+
+    report("Listening")
+    listen.LiveSpeech(partial, final, round(PAUSE[0], 2)).run(Until())
+    check(stop)
+    if not heard:
+        raise RuntimeError("No speech detected.")
+    return heard[0]
+
+
 def dictate(engine, stop, report):
+    if engine == LIVE:
+        return live(stop, report)
     if engine == DIRECT:
         from collections import deque
 

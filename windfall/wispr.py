@@ -112,6 +112,15 @@ def latest_dictation(since):
     return (row[1] or "").strip()
 
 
+# Seconds of quiet that end an utterance; set from Settings → Pause before sending.
+PAUSE = [0.72]
+PAUSES = {"Quick · 0.4 s": 0.4, "Normal · 0.6 s": 0.6, "Relaxed · 0.9 s": 0.9}
+
+
+def apply_pause(choice):
+    PAUSE[0] = PAUSES.get(str(choice), 0.6)
+
+
 class Pause:
     """20 ms frames. Require sustained speech before treating quiet as a boundary."""
 
@@ -128,7 +137,7 @@ class Pause:
         if self.active:
             self.length += 1
             self.quiet = 0 if voiced else self.quiet + 1
-        return self.quiet >= 36 or self.length >= 2250
+        return self.quiet >= round(PAUSE[0] / 0.02) or self.length >= 2250
 
 
 class FlowTurn:
@@ -146,6 +155,7 @@ class FlowTurn:
         self.receiving = False
         self.text = ""
         self.last_edit = 0.0
+        self.on_voice = None
 
     def cancel(self):
         if self.owned:
@@ -212,7 +222,10 @@ class FlowTurn:
                         break
                     data, _ = mic.read(320)
                     # Flow receives the audio itself. Windfall discards these frames after VAD.
+                    was = pause.active
                     ended = pause.feed(vad.is_speech(bytes(data), 16000))
+                    if pause.active and not was and self.on_voice:
+                        self.on_voice()  # you started talking: stop any spoken reply
                     if ended and not modifiers() and time.monotonic() - started > 0.65:
                         break
                 # Flow pastes into whatever is focused, so make sure that's the pill.

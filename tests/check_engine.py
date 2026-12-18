@@ -60,6 +60,7 @@ class Script:
     def __init__(self, turns):
         self.turns = turns
         self.prompts = []
+        self.aside = []
 
     def ask(self, prompt, image, stop, audio=None, on_text=None):
         self.prompts.append(prompt)
@@ -108,6 +109,33 @@ try:
     assert "switch" in chat.prompts[1] and "type" in chat.prompts[2]
     print("PASS switch, click, type, enter on practice pad", flush=True)
 
+    # Find a control by name, then click it by id: pressed through UI
+    # Automation, so the pointer never moves.
+    def turn_find(view):
+        return [{"do": "find", "text": "Add note"}, {"say": "", "next": "look"}]
+
+    def turn_press(view):
+        first = view.elements[0]
+        assert first.name == "Add note", [e.name for e in view.elements[:3]]
+        return [{"do": "click", "id": first.id}, {"say": "Pressed it.", "next": "look"}]
+
+    def turn_pressed(view):
+        names = [c.Name for c in win.auto.ControlFromHandle(pad.hwnd).GetChildren()]
+        return [{"say": "Status: " + " | ".join(names[-1:]), "next": "done"}]
+
+    t0 = time.monotonic()
+    cursor = win.gui.GetCursorPos()
+    chat = Script([turn_find, turn_press, turn_pressed])
+    result = Task("press add note", CODEX, "scripted", conversation=chat, instant=False).run(
+        desk, lambda s, _: None, None
+    )
+    print(f"{time.monotonic() - t0:.1f}s", result.message, flush=True)
+    assert "found button 'Add note'" in chat.prompts[1], chat.prompts[1][:300]
+    assert "pressed directly" in chat.prompts[2], chat.prompts[2][:300]
+    assert "Added • First note" in result.message, result
+    assert win.gui.GetCursorPos() == cursor, "the pointer moved"
+    print("PASS find, then press by id without moving the pointer", flush=True)
+
     before = {t.hwnd for t in win.windows()}
     t0 = time.monotonic()
 
@@ -118,12 +146,22 @@ try:
         return [{"say": view.title, "next": "done"}]
 
     chat = Script([turn_open, turn_check])
-    result = Task("open calculator", CODEX, "scripted", conversation=chat).run(desk, lambda s, _: None, None)
+    task = Task("open calculator", CODEX, "scripted", conversation=chat, instant=False)
+    result = task.run(desk, lambda s, _: None, None)
     fg = win.gui.GetForegroundWindow()
     print(f"{time.monotonic() - t0:.1f}s", result.message, chat.prompts[1].splitlines()[1][:160], flush=True)
     assert "calculator" in result.message.lower(), result
+    print("PASS open via the Start menu index (model path)", flush=True)
+
+    # Again, as an instant command: no model at all, and the open window is reused.
+    t0 = time.monotonic()
+    chat = Script([])
+    result = Task("Open Calculator.", CODEX, "scripted", conversation=chat).run(desk, lambda s, _: None, None)
+    print(f"{time.monotonic() - t0:.2f}s", result.message, flush=True)
+    assert result.message == "Calculator is open." and not chat.prompts, result
+    assert win.gui.GetForegroundWindow() == fg, "instant open did not reuse the Calculator window"
     if fg not in before and "calculator" in win.gui.GetWindowText(fg).lower():
         win.gui.PostMessage(fg, 16, 0, 0)
-    print("PASS open via Start search", flush=True)
+    print("PASS instant open reuses the window", flush=True)
 finally:
     proc.terminate()

@@ -1,20 +1,44 @@
 """Qt integration for automatic desktop control, interruption and one-step review."""
 
+import re
 import threading
+import time
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
 
 from . import desktop as win
+from . import screens, talk
+from .browser import BrowserDesk
+from .catalog import FAST_FREE
 from .codex import Conversation
-from .pilot import PROTOCOL, Task
+from .config import ALONGSIDE, BROWSER_MODE, SCREEN_MODE
+from .listen import ready as speech_ready
+from .listen import warm as warm_speech
+from .overlay import GREEN
+from .pilot import PROTOCOL, Task, countdown
 from .plan import DRIVE
 from .providers import CODEX, LOCAL, Stopped, check
-from .voice import DIRECT, WINDOWS, dictate
+from .voice import DIRECT, LIVE, WINDOWS, dictate
 from .widgets import Sheet, button, label, preview
-from .wispr import API, stream
+from .wispr import API, FLOW, PAUSE, FlowTurn, apply_pause, stream
 from .workspace import Desktop
+
+STOP_WORDS = {"stop", "stop it", "stop that", "cancel", "cancel that", "never mind", "nevermind", "wait stop",
+              "stop listening", "end session", "that's enough", "enough"}
+
+
+def spoken(value):
+    """Lower case words without punctuation: the finishing pass writes "Stop, stop."."""
+    return " ".join(re.sub(r"[^\w\s']", " ", value).casefold().split()) if isinstance(value, str) else ""
+
+
+def is_stop(value):
+    said = spoken(value)
+    words = said.split()
+    return said in STOP_WORDS or said.startswith(("stop ", "cancel ")) or (
+        len(words) in (2, 3) and len(set(words)) == 1 and words[0] in STOP_WORDS
+    )
 
 
 @dataclass
@@ -25,12 +49,14 @@ class Review:
     reason: str
     decision: threading.Event = field(default_factory=threading.Event)
     approved: bool = False
+    seconds: int = 0
 
 
 class Drive:
     def make_chat(self, model, desktop=None):
         desktop = self.desktop_mode() if desktop is None else desktop
-        fast = str(self.settings.value("speed", "Standard")).startswith("Fast")
+        speed = str(self.settings.value("speed", "Auto"))
+        fast = speed.startswith("Fast") or (speed == "Auto" and model in FAST_FREE)
         return Conversation(model, PROTOCOL if desktop else None, fast)
 
     def desktop_mode(self):
@@ -42,12 +68,12 @@ class Drive:
             return True
         d = Sheet(self, "Drive this desktop?")
         d.info(
-            f"While a task runs, {self.model_label()} sees screenshots of your main display and the names of open windows."
+            f"While a task runs, {self.model_label()} sees screenshots of the screen Windfall works on and the names of open windows."
         )
         d.info(
             "Windfall moves the mouse, switches apps and types for you. It checks with you before sending, buying or deleting anything."
         )
-        d.info("Move the mouse or press any key to take over instantly. Double-tap Escape to end.")
+        d.info("Use the mouse or keyboard any time: Windfall pauses until you're done, then carries on. Double-tap Escape or say “stop” to end.")
         d.body.addWidget(button("Allow", d.accept, "", "primary"))
         d.body.addWidget(button("Cancel", d.reject))
         if not d.exec():
@@ -61,18 +87,57 @@ class Drive:
         # layered windows from capture and let pointer events pass through.
         self.hide()
         self.pill.hide()
-        self.pill.present(QApplication.primaryScreen(), passive=True)
+        screen = screens.qt_screen(self.settings.value("screen", screens.MAIN))
+        self.pill.present(screen, passive=True)
         self.pill.panel.hide()
         self.pill.position()
         self.pill.status("Looking…", True)
         h = int(self.pill.winId())
         self.pill_style = win.gui.GetWindowLong(h, -20)
-        win.gui.SetWindowLong(h, -20, self.pill_style | 0x20)
-        self.border.apply(QApplication.primaryScreen(), self.settings)
+        # On the whole screen the pill lets clicks through. In browser mode the
+        # assistant never clicks your screen, so the pill stays usable and can
+        # take Flow's dictation while a task runs.
+        browser = self.settings.value("workspace", SCREEN_MODE) == BROWSER_MODE
+        win.gui.SetWindowLong(h, -20, self.pill_style | (0 if browser else 0x20))
+        self.border.apply(screen, self.settings)
         for widget in (self.border, self.pill):
             win.user.SetWindowDisplayAffinity(int(widget.winId()), 0x11)
 
+    def apply_setting(self, key, value, answer):
+        """Change one of Windfall's own settings for the assistant (GUI thread)."""
+        reply, done = answer
+        try:
+            if key == "shortcut" and not self.register(value):
+                raise RuntimeError("That shortcut is taken by another app. Try a different one.")
+            self.settings.setValue(key, value)
+            later = False
+            if key == "pause":
+                apply_pause(value)
+            elif key == "voice":
+                later = True
+                if value == LIVE:
+                    warm_speech(PAUSE[0])
+            elif key == "speak":
+                if value in talk.VOICES:
+                    talk.prepare()
+                    talk.warm()
+                else:
+                    talk.hush()
+            elif key in ("screen", "workspace"):
+                later = True
+            if key in ("color", "style", "opacity") and self.driving is not None:
+                self.border.apply(self.pill.active_screen, self.settings)
+            if key in ("color", "corner"):
+                self.pill.recolor()
+                self.pill.position()
+            reply.append("takes effect from the next request" if later else "applied now")
+        except (RuntimeError, ValueError) as exc:
+            reply.append(exc)
+        finally:
+            done.set()
+
     def release_hud(self):
+        self.ghost_bridge.hide()
         if self.pill_style is not None:
             win.gui.SetWindowLong(int(self.pill.winId()), -20, self.pill_style)
             self.pill_style = None
@@ -93,7 +158,19 @@ class Drive:
             self.pill.reset()
         self.input.clear()
         self.submit_pill(text)
+        moved = self.settings.value("workspace", SCREEN_MODE) != BROWSER_MODE and bool(ALONGSIDE.search(text or ""))
+        if moved:
+            # "Play 2048 while I work": its own browser and pointer, so you keep yours.
+            self.settings.setValue("workspace", BROWSER_MODE)
         task = Task(text, self.client, self.model_id(), audio=audio)
+        if moved:
+            task.where = "Windfall just switched to its own browser because the user wants to keep working meanwhile."
+        elif self.settings.value("workspace", SCREEN_MODE) != BROWSER_MODE:
+            task.where = (
+                "Workspace: the user's real screen, mouse and keyboard; you pause whenever they touch them. "
+                "If they want you to work while they work, set workspace browser (your own Brave window and "
+                "pointer) and tell them it starts from their next request. Never say you can't work alongside them."
+            )
         self.driving = task
         self.desktop_hud()
         if self.client == CODEX:
@@ -108,7 +185,7 @@ class Drive:
             self.drive_status.emit(task, status, transcript)
 
         def review(view, action, target, reason):
-            ticket = Review(view, action, target, reason)
+            ticket = Review(view, action, target, reason, seconds=countdown(action, target))
             self.drive_review.emit(task, ticket)
             while not ticket.decision.wait(0.06):
                 check(task.stop)
@@ -117,12 +194,31 @@ class Drive:
             task.stop.wait(0.2)
             check(task.stop)
 
+        def configure(key, value):
+            reply, done = [], threading.Event()
+            self.setting_request.emit(key, value, (reply, done))
+            if not done.wait(3) or not reply:
+                raise RuntimeError("Windfall didn't apply that setting in time.")
+            if isinstance(reply[0], Exception):
+                raise RuntimeError(str(reply[0]))
+            return reply[0]
+
+        task.configure = configure
+
         def worker():
             task.stop.wait(0.22)
             check(task.stop)
-            return task.run(Desktop(), report, review)
+            _, rect = screens.pick(self.settings.value("screen", screens.MAIN))
+            if self.settings.value("workspace", SCREEN_MODE) == BROWSER_MODE:
+                # Only Windfall's own browser: your mouse, keyboard and windows stay yours.
+                task.instant = False
+                self.ghost_bridge.color = self.settings.value("color", GREEN)
+                desk = BrowserDesk(rect, pointer=self.ghost_bridge.point)
+            else:
+                desk = Desktop(self.ink_bridge, self.settings.value("color", GREEN), rect)
+            return task.run(desk, report, review)
 
-        self.spawn(worker, task.stop, True)
+        self.spawn(worker, task.stop, True, soft=True)
         if self.driving is task:
             self.listen_while_driving(task)
 
@@ -130,18 +226,40 @@ class Drive:
         # Input methods that don't require a focused text box can interrupt
         # an in-flight task. Flow's desktop paste must wait for the composer.
         engine = self.settings.value("voice", WINDOWS)
-        if not self.auto_mic or engine not in (DIRECT, API, WINDOWS):
+        # Flow pastes into the focused box, so it can only listen mid-task when
+        # the assistant doesn't need your keyboard: in its own browser.
+        browser = self.settings.value("workspace", SCREEN_MODE) == BROWSER_MODE
+        heard = lambda _: None
+        if engine == FLOW and speech_ready():
+            # Mid-task, Flow would need keyboard focus: on the whole screen it
+            # pastes your correction into the app being driven, and in its own
+            # browser it pulls focus to the pill while you type elsewhere. So
+            # Windfall's own on-device recognizer listens for "wait, no…"
+            # instead, without touching focus. Flow still takes the next request.
+            engine = LIVE
+            warm_speech(PAUSE[0])
+        if engine == LIVE:
+
+            def heard(text):  # show the words as you say them, so you know it's listening
+                if text.startswith("“") and not stop.is_set():
+                    self.drive_status.emit(task, "Heard " + text, "")
+        if not self.auto_mic or not (engine in (LIVE, DIRECT, API, WINDOWS) or (engine == FLOW and browser)):
             return
         self.steering = stop = threading.Event()
+        turn = None
+        if engine == FLOW:
+            self.flow_turn = turn = FlowTurn(int(self.pill.winId()))
+            turn.on_voice = talk.hush
 
         def listen():
             try:
                 while not stop.is_set():
-                    value = (
-                        stream(stop, lambda _: None)
-                        if engine == API
-                        else dictate(engine, stop, lambda _: None)
-                    )
+                    if turn:
+                        value = turn.listen(stop, lambda _: None)
+                    elif engine == API:
+                        value = stream(stop, lambda _: None)
+                    else:
+                        value = dictate(engine, stop, heard)
                     if value:
                         if not stop.is_set():
                             self.steer_request.emit(task, stop, value)
@@ -164,11 +282,25 @@ class Drive:
         if token is not self.steering or self.driving is not task or task.stop.is_set():
             return
         self.stop_steering()
+        if self.flow_turn:
+            self.flow_turn = None
+            self.flow_grace = time.monotonic() + 2.5  # ignore Flow's late paste
+        if isinstance(value, str) and talk.is_echo(value):
+            self.listen_while_driving(task)  # that was Windfall's own voice
+            return
         if not value:
             self.pill.status("Mic waiting", True)
             return
-        task.stop.set()
-        self.next_voice = value
+        if not isinstance(value, str) or is_stop(value):
+            # Audio for the model, or an explicit stop: end this task.
+            task.stop.set()
+            self.next_voice = value
+            return
+        # Anything else adjusts the task in flight, without starting over.
+        task.steer(value)
+        self.pill.add("You", value)
+        self.pill.status("Got it, adjusting", True)
+        self.listen_while_driving(task)
 
     def show_progress(self, task, status, transcript):
         if self.driving is not task or task.stop.is_set() or self.review_dialog:
@@ -188,7 +320,7 @@ class Drive:
         except RuntimeError:
             task.stop.set()
             return
-        d = Sheet(self, "Okay to do this?")
+        d = Sheet(self, "Going ahead in a moment" if ticket.seconds else "Okay to do this?")
         self.review_dialog = d
         d.setAttribute(Qt.WA_DeleteOnClose)
         d.setWindowFlag(Qt.WindowStaysOnTopHint, True)
@@ -211,14 +343,35 @@ class Drive:
         else:
             d.info(detail)
         d.info(ticket.action.describe())
-        d.body.addWidget(button("Go ahead", d.accept, "", "primary"))
-        d.body.addWidget(button("Stop", d.reject))
+        if ticket.seconds:
+            from PySide6.QtCore import QTimer
+
+            left = [ticket.seconds]
+            go = button(f"Do it now ({left[0]})", d.accept, "", "primary")
+            d.body.addWidget(go)
+            d.body.addWidget(button("Cancel", d.reject))
+            timer = QTimer(d)
+
+            def tick():
+                left[0] -= 1
+                if left[0] <= 0:
+                    timer.stop()
+                    d.accept()
+                else:
+                    go.setText(f"Do it now ({left[0]})")
+                    self.pill.status(f"Going ahead in {left[0]}…", True)
+
+            timer.timeout.connect(tick)
+            timer.start(1000)
+        else:
+            d.body.addWidget(button("Go ahead", d.accept, "", "primary"))
+            d.body.addWidget(button("Stop", d.reject))
 
         def finish(result):
             self.review_dialog = None
             if self.driving is task and not task.stop.is_set() and result:
                 try:
-                    self.interrupt.arm(task.stop, True)
+                    self.interrupt.arm(task.stop, True, soft=True)
                     ticket.approved = True
                     self.listen_while_driving(task)
                 except RuntimeError:
@@ -230,11 +383,18 @@ class Drive:
         d.finished.connect(finish)
         d.show()
         d.raise_()
-        self.pill.status("Waiting for approval", True)
+        self.pill.status(f"Going ahead in {ticket.seconds}…" if ticket.seconds else "Waiting for approval", True)
 
     def finish_drive(self, result, error):
         task = self.driving
         self.driving = None
+        if not error and not task.stop.is_set() and result.verb != "stop" and task.added:
+            # The user kept talking as the task finished: carry on with that.
+            self.stop_steering()
+            self.release_hud()
+            self.pill_result(result.message)
+            self.start_drive(" ".join(task.added), None)
+            return
         # A reply can arrive in the middle of the user's next sentence.
         # Keep the in-flight utterance and deliver it to the regular composer.
         if self.steering and not task.stop.is_set() and not error and result.verb != "stop":
@@ -246,12 +406,7 @@ class Drive:
         if self.next_voice and not self.interrupt.cause:
             value = self.next_voice
             self.next_voice = None
-            if isinstance(value, str) and value.strip(" .!?").casefold() in (
-                "stop",
-                "stop listening",
-                "cancel",
-                "end session",
-            ):
+            if isinstance(value, str) and spoken(value) in STOP_WORDS:
                 self.dismiss()
                 return
             # The interrupted turn was cancelled cleanly, so keep the conversation.

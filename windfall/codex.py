@@ -3,6 +3,7 @@
 import base64
 import json
 import queue
+import re
 import subprocess as sp
 import tempfile
 import threading
@@ -10,6 +11,21 @@ import time
 
 from . import __version__
 from .providers import CODEX, HIDDEN, Stopped, check, encode_jpeg, executable
+
+# Screenshots pile up in the thread and slow every turn; start a fresh thread
+# (same process, same instructions) after this many turns, carrying a memo.
+REFRESH_TURNS = 24
+
+
+class TurnFailed(RuntimeError):
+    """The model ended a turn with an error (busy, overloaded, refused)."""
+
+
+class Disconnected(RuntimeError):
+    """The Codex app-server went away mid-turn."""
+
+
+OUT_OF_PLAN = re.compile(r"limit|quota|usage|sign.?in|log.?in|auth|not supported|unknown model|access", re.I)
 
 
 class Conversation:
@@ -29,6 +45,13 @@ class Conversation:
         self.warming = False
         self.current = None
         self.primed = bool(instructions)
+        self.aside = []  # requests handled locally, told to the model next turn
+        self.write_lock = threading.Lock()
+        self.steers = {}  # request id -> text, for steer requests awaiting an answer
+        self.missed = []  # steer texts Codex refused (the turn had already ended)
+        self.turns = 0
+        self.memo = []  # short "request -> outcome" lines kept across thread refreshes
+        self.carry = ""
 
     def warm(self):
         """Prepare a private thread while the user speaks. Never submit a turn here."""
@@ -105,12 +128,15 @@ class Conversation:
             stderr=sp.DEVNULL,
         )
 
+        proc, events = self.proc, self.events
+
         def read():
+            # Bound to this process and queue: a restarted app-server gets its own.
             try:
-                for line in self.proc.stdout:
-                    self.events.put(json.loads(line))
+                for line in proc.stdout:
+                    events.put(json.loads(line))
             finally:
-                self.events.put(None)
+                events.put(None)
 
         threading.Thread(target=read, daemon=True).start()
         self.rpc(
@@ -129,7 +155,12 @@ class Conversation:
             params["developerInstructions"] = self.instructions
         if self.model:
             params["model"] = self.model
-        response = self.rpc(stop, "thread/start", params)
+        self.thread_params = params
+        self.new_thread(stop)
+
+    def new_thread(self, stop):
+        response = self.rpc(stop, "thread/start", self.thread_params)
+        self.turns = 0
         self.thread_id = response["thread"]["id"]
         self.actual = response["model"]
         if self.model and self.actual != self.model:
@@ -138,8 +169,45 @@ class Conversation:
             )
 
     def write(self, item):
-        self.proc.stdin.write(json.dumps(item).encode() + b"\n")
-        self.proc.stdin.flush()
+        with self.write_lock:
+            self.proc.stdin.write(json.dumps(item).encode() + b"\n")
+            self.proc.stdin.flush()
+
+    def next_id(self):
+        with self.write_lock:
+            self.sequence += 1
+            return self.sequence
+
+    def steer(self, text):
+        """Add the user's words to the turn in progress. False if none is running.
+
+        Fire-and-forget from any thread: the turn loop reads the answer, and a
+        refusal (the turn ended first) lands in `missed` for the caller.
+        """
+        turn = self.current
+        if not turn or not self.proc or self.proc.poll() is not None or not self.thread_id:
+            return False
+        sid = self.next_id()
+        self.steers[sid] = text
+        try:
+            self.write({"id": sid, "method": "turn/steer", "params": {
+                "threadId": self.thread_id, "expectedTurnId": turn,
+                "input": [{"type": "text", "text": "The user adds, mid-task: " + text, "text_elements": []}],
+            }})
+        except OSError:
+            self.steers.pop(sid, None)
+            return False
+        return True
+
+    def settle_steer(self, msg):
+        """Consume a steer answer. True if `msg` was one."""
+        sid = msg.get("id")
+        if "method" in msg or sid not in self.steers:
+            return False
+        text = self.steers.pop(sid)
+        if "error" in msg:
+            self.missed.append(text)
+        return True
 
     def event(self, stop, deadline):
         while time.monotonic() < deadline:
@@ -149,7 +217,7 @@ class Conversation:
             except queue.Empty:
                 continue
             if msg is None:
-                raise RuntimeError("Codex disconnected. Check your CLI and sign-in.")
+                raise Disconnected("Codex disconnected. Check your CLI and sign-in.")
             if "id" in msg and "method" in msg:
                 self.write({"id": msg["id"], "error": {"code": -32601, "message": "Not supported"}})
                 continue
@@ -157,12 +225,14 @@ class Conversation:
         raise RuntimeError("Codex timed out. Check your connection or model access.")
 
     def rpc(self, stop, method, params):
-        self.sequence += 1
-        self.write({"id": self.sequence, "method": method, "params": params})
+        rid = self.next_id()
+        self.write({"id": rid, "method": method, "params": params})
         deadline = time.monotonic() + 20
         while True:
             msg = self.event(stop, deadline)
-            if msg.get("id") == self.sequence:
+            if self.settle_steer(msg):
+                continue
+            if msg.get("id") == rid:
                 if "error" in msg:
                     raise RuntimeError("Codex: " + msg["error"].get("message", "Request rejected")[:300])
                 return msg["result"]
@@ -180,7 +250,13 @@ class Conversation:
                 self.start(stop)
             check(stop)
             check(self.closed)
-            return self.turn(prompt, image, stop, audio, on_text)
+            if self.turns >= REFRESH_TURNS:
+                self.new_thread(stop)
+                if self.memo:
+                    self.carry = "Earlier in this session (older screenshots dropped): " + " | ".join(self.memo[-8:])
+            if self.carry:
+                prompt, self.carry = self.carry + "\n\n" + prompt, ""
+            return self.turn_with_retry(prompt, image, stop, audio, on_text)
         except Stopped:
             # Cancel just this turn and keep the conversation (and its memory).
             if not self.closed.is_set() and not self.cancel_turn():
@@ -192,14 +268,42 @@ class Conversation:
         finally:
             self.lock.release()
 
+    def turn_with_retry(self, prompt, image, stop, audio, on_text):
+        """One turn; a busy model or a dropped app-server gets one more try,
+        but only when the failed turn wrote nothing (no action has run).
+        From Freefall 0.3.0 (MIT)."""
+        wrote = []
+
+        def feed(delta):
+            if delta:
+                wrote.append(True)
+            if on_text:
+                on_text(delta)
+
+        try:
+            return self.turn(prompt, image, stop, audio, feed)
+        except (TurnFailed, Disconnected) as exc:
+            if wrote or stop.is_set() or self.closed.is_set() or OUT_OF_PLAN.search(str(exc)):
+                raise
+            if isinstance(exc, Disconnected) or self.proc is None or self.proc.poll() is not None:
+                if not self.instructions:
+                    raise  # a fresh app-server would not know the protocol
+                self.cleanup()
+                self.events = queue.Queue()
+                self.start(stop)
+                if self.memo:
+                    prompt = "Earlier in this session: " + " | ".join(self.memo[-8:]) + "\n\n" + prompt
+        stop.wait(0.4)
+        check(stop)
+        return self.turn(prompt, image, stop, audio, on_text)
+
     def cancel_turn(self):
         turn, self.current = self.current, None
         if not turn or not self.proc or self.proc.poll() is not None:
             return turn is None and self.proc is not None and self.proc.poll() is None
         try:
-            self.sequence += 1
             self.write(
-                {"id": self.sequence, "method": "turn/interrupt", "params": {"threadId": self.thread_id, "turnId": turn}}
+                {"id": self.next_id(), "method": "turn/interrupt", "params": {"threadId": self.thread_id, "turnId": turn}}
             )
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
@@ -238,6 +342,8 @@ class Conversation:
         answer = ""
         while True:
             msg = self.event(stop, deadline)
+            if self.settle_steer(msg):
+                continue
             data = msg.get("params", {})
             if data.get("threadId") != self.thread_id:
                 continue
@@ -248,7 +354,11 @@ class Conversation:
                 answer = data["item"]["text"]
             if method == "turn/completed" and data["turn"]["id"] == turn:
                 self.current = None
+                self.turns += 1
+                # Steers still unanswered can no longer join this turn.
+                for sid in list(self.steers):
+                    self.missed.append(self.steers.pop(sid))
                 error = data["turn"].get("error") or {}
                 if data["turn"]["status"] != "completed" or not answer:
-                    raise RuntimeError("Codex: " + error.get("message", "No response. Check model access.")[:300])
+                    raise TurnFailed("Codex: " + error.get("message", "No response. Check model access.")[:300])
                 return answer
