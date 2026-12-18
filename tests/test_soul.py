@@ -1,6 +1,5 @@
 """Tests for Lumi's personal/OSS soul layer, Full Trust mode, wake-word, and browser extract/download tools."""
 
-import io
 import socket
 
 import pytest
@@ -79,22 +78,7 @@ def test_download_urls_blocks_private_hosts_and_saves_public(tmp_path, monkeypat
     with pytest.raises(RuntimeError, match="Download failed"):
         browser.download_urls(["http://localhost:8080/secret.txt"], folder="test", dest_root=tmp_path)
 
-    class FakeResp(io.BytesIO):
-        def __init__(self, url, data):
-            super().__init__(data)
-            self._url = url
-            self.headers = {"Content-Type": "image/jpeg"}
-
-        def geturl(self):
-            return self._url
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            pass
-
-    monkeypatch.setattr(browser.urllib.request, "urlopen", lambda req, timeout=15: FakeResp(req.full_url, b"\xff\xd8\xffdemo"))
+    monkeypatch.setattr(browser, "_download", lambda url: (b"\xff\xd8\xffdemo", ".jpg", url))
     receipt = browser.download_urls(
         ["https://example.com/pin1.jpg", "https://example.com/pin2.jpg"],
         folder="../Pinterest Pins!",

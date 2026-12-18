@@ -12,12 +12,14 @@ separate from your own browser profile.
 """
 
 import base64
+import http.client
 import io
 import ipaddress
 import itertools
 import json
 import os
 import re
+import secrets
 import socket
 import subprocess
 import threading
@@ -25,6 +27,7 @@ import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from html import unescape
 from pathlib import Path
 
@@ -33,6 +36,7 @@ from PIL import Image
 from .devlane import DevLane
 from .fast import downscale
 from .lanes import PRIMARY
+from .private import check_path
 from .providers import check
 from .workspace import View, Window, visibly_different
 
@@ -802,28 +806,92 @@ class BrowserDesk:
 
 _EXT_BY_TYPE = {
     "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png", "image/webp": ".webp",
-    "image/gif": ".gif", "image/avif": ".avif", "image/svg+xml": ".svg", "application/pdf": ".pdf",
+    "image/gif": ".gif", "image/avif": ".avif", "application/pdf": ".pdf", "text/plain": ".txt",
+    "application/json": ".json", "text/csv": ".csv", "text/markdown": ".md", "audio/mpeg": ".mp3",
+    "audio/wav": ".wav", "audio/x-wav": ".wav", "video/mp4": ".mp4", "video/webm": ".webm",
 }
 _USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 _MAX_DOWNLOAD_URLS = 25
 _MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
 
 
-def _public_http_url(raw):
-    url = str(raw or "").strip()
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("Only http:// and https:// URLs are allowed.")
+def _download_connection(parsed):
     host = parsed.hostname
+    if (parsed.scheme not in ("http", "https") or not host or parsed.username is not None
+            or "\\" in parsed.netloc or "%" in host or parsed.port == 0):
+        raise ValueError("Only http:// and https:// URLs are allowed.")
+    cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    port = parsed.port or cls.default_port
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError as exc:
-        raise ValueError(f"Could not resolve {host}.") from exc
+        raise ValueError("Could not resolve download host.") from exc
+    if not infos:
+        raise ValueError("Could not resolve download host.")
     for info in infos:
         ip = ipaddress.ip_address(info[4][0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if not ip.is_global or ip.is_multicast or ip.is_reserved:
             raise ValueError("Local or private network URLs cannot be downloaded.")
-    return url
+
+    def dial(_address, timeout, _source):
+        for family, kind, proto, _, address in infos:
+            sock = socket.socket(family, kind, proto)
+            try:
+                sock.settimeout(timeout)
+                sock.connect(address)
+                return sock
+            except OSError as exc:
+                sock.close()
+                error = exc
+        raise error
+
+    # Keep the original hostname for Host, SNI and certificate verification.
+    # Override only the socket factory so DNS cannot change between check and use.
+    conn = cls(host, port, timeout=15)
+    conn._create_connection = dial
+    return conn
+
+
+def _download(url):
+    # Direct connections have no proxy or automatic redirect handler.
+    for hop in range(6):
+        parsed = urllib.parse.urlsplit(url)
+        with closing(_download_connection(parsed)) as conn:
+            target = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+            conn.request("GET", target, headers={"User-Agent": _USER_AGENT})
+            with conn.getresponse() as resp:
+                if resp.status in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("Location")
+                    if not location or hop == 5:
+                        raise ValueError("Invalid or excessive redirects.")
+                    url = urllib.parse.urljoin(url, location)
+                    continue
+                if not 200 <= resp.status < 300:
+                    raise ValueError(f"HTTP {resp.status}")
+                data = resp.read(_MAX_DOWNLOAD_BYTES + 1)
+                if len(data) > _MAX_DOWNLOAD_BYTES:
+                    raise ValueError("File exceeded 25 MB limit.")
+                ctype = resp.headers.get("Content-Type", "").partition(";")[0].strip().casefold()
+                source = parsed._replace(query="", fragment="").geturl()
+                return data, _EXT_BY_TYPE.get(ctype, ".download"), source
+
+
+def _save_download(directory, prefix, data, ext, source):
+    check_path(directory)
+    out = directory / f"{prefix}-{secrets.token_hex(8)}{ext}"
+    # Mark the empty file first. Never leave an unmarked payload if ADS is unavailable.
+    with out.open("xb") as f:
+        try:
+            zone = Path(f"{out}:Zone.Identifier")
+            zone.write_bytes(f"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={source}\r\n".encode())
+            f.write(data)
+        except OSError:
+            f.close()
+            out.unlink(missing_ok=True)
+            raise
+    return out.name
 
 
 def _safe_folder(name):
@@ -848,27 +916,14 @@ def download_urls(urls, folder="lumi", dest_root=None):
         raise ValueError("download needs at least one valid URL.")
     root = Path(dest_root) if dest_root is not None else (Path.home() / "Downloads" / "Lumi")
     target_dir = root / _safe_folder(folder)
+    check_path(root)
+    check_path(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
 
     def fetch(idx_url):
         idx, raw = idx_url
-        url = _public_http_url(raw)
-        req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            final_url = resp.geturl()
-            if final_url != url:
-                _public_http_url(final_url)
-            ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().casefold()
-            data = resp.read(_MAX_DOWNLOAD_BYTES + 1)
-            if len(data) > _MAX_DOWNLOAD_BYTES:
-                raise ValueError("File exceeded 25 MB limit.")
-            ext = _EXT_BY_TYPE.get(ctype) or Path(urllib.parse.urlparse(final_url).path).suffix.lower()
-            if not re.fullmatch(r"\.[a-z0-9]{2,5}", ext or ""):
-                ext = ".bin"
-            out = target_dir / f"{stamp}-{idx:02d}{ext}"
-            out.write_bytes(data)
-            return out.name
+        return _save_download(target_dir, f"{stamp}-{idx:02d}", *_download(raw))
 
     saved, failed = [], []
     with ThreadPoolExecutor(max_workers=min(6, len(cleaned)), thread_name_prefix="Lumi download") as pool:
