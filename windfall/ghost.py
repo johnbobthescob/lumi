@@ -115,9 +115,9 @@ class GhostBridge(QObject):
     pointed = Signal(float, float, str, str)
     hidden = Signal()
 
-    def __init__(self, ghost):
+    def __init__(self, ghost, color="#50f5a6"):
         super().__init__(ghost)
-        self.color = "#50f5a6"
+        self.color = color
         self.pointed.connect(ghost.point)
         self.hidden.connect(ghost.hide)
 

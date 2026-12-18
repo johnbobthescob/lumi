@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 from . import notes, screens, talk
 from .art import INK, badge, icon
 from .config import WORKSPACES
+from .lanes import COLORS
 from .listen import warm as warm_speech
 from .talk import CHOICES as SPEAK_CHOICES
 from .voice import DIRECT, LIVE, OPENAI, TEXT, WINDOWS, WISPR
@@ -217,6 +218,7 @@ class Pill(QWidget):
         top.addWidget(self.mark)
         self.wave = Wave()
         self.wave.timer.timeout.connect(self.breathe)
+        self.lane_text = ""
         self.state = label("Ready")
         top.addWidget(self.state, 1)
         # The island: just the reply (or what it's doing), growing with the text.
@@ -334,6 +336,8 @@ class Pill(QWidget):
         self.island.setVisible(compact)
         self.passive_controls(self.passive)
         self.panel.setVisible(not compact)
+        if self.lane_text:
+            self.owner.lane_status()
         self.show_text()
         self.recolor()
         self.position(animate=False)
@@ -362,7 +366,8 @@ class Pill(QWidget):
         text = " ".join(text.split())
         if len(text) > ISLAND_CHARS:
             text = text[: ISLAND_CHARS - 1].rsplit(" ", 1)[0] + "…"
-        self.island.setText(text)
+        self.island.setTextFormat(Qt.RichText if self.lane_text else Qt.PlainText)
+        self.island.setText(self.lane_text or text)
         if self.compact and self.isVisible():
             self.position()
 
@@ -376,6 +381,9 @@ class Pill(QWidget):
             box_ = metrics.boundingRect(QRect(0, 0, ISLAND_MAX, 2000), Qt.TextWordWrap, self.island.text())
             width = min(ISLAND_MAX, box_.width() + 4)
             height = max(18, box_.height())
+            if self.lane_text:
+                width = min(ISLAND_MAX, metrics.horizontalAdvance(self.state.toolTip()) + 12)
+                height = max(18, metrics.height() + 2)
             self.island.setFixedSize(width, height)
             # margins, badge, wave, the hidden 1 px dictation box and the gaps between them
             extra = 18 + self.mark.width() + self.wave.width() + 1 + 3 * self.top.spacing() + 4
@@ -423,10 +431,25 @@ class Pill(QWidget):
             self.activateWindow()
             self.entry.setFocus()
 
-    def status(self, text, busy=False):
+    def lane_status(self, active):
+        # Elide the two halves independently so a long URL can't hide its neighbour.
+        metrics = (self.island if self.compact else self.state).fontMetrics()
+        width = (ISLAND_MAX if self.compact else 214) // len(active) - 14
+        plain, rich = [], []
+        for name, color in COLORS.items():
+            if name in active:
+                value = " ".join(active[name].status.split())
+                text = metrics.elidedText(f"{name} · {value}", Qt.ElideRight, width)
+                plain.append("● " + text)
+                rich.append(f'<span style="color:{color}">●</span> {escape(text)}')
+        self.status("  |  ".join(plain), True, " &nbsp;|&nbsp; ".join(rich))
+
+    def status(self, text, busy=False, lanes=""):
+        self.lane_text = lanes
+        self.state.setTextFormat(Qt.RichText if lanes else Qt.PlainText)
         self.busy = busy
         self.state.setText(
-            self.state.fontMetrics().elidedText(
+            lanes or self.state.fontMetrics().elidedText(
                 text,
                 Qt.ElideRight,
                 218 if not self.panel.isHidden() else (257 if self.owner.driving else 101),
@@ -497,6 +520,7 @@ class Pill(QWidget):
             self.add("You", text)
 
     def reset(self):
+        self.lane_text = ""
         self.reply = ""
         self.entries.clear()
         self.last_key = None
@@ -583,7 +607,7 @@ def preferences(w):
         line.addStretch()
         field = QComboBox()
         field.addItems(list(items))
-        field.setCurrentText(s.value(key, list(items)[0]))
+        field.setCurrentText(s.value(key, next(iter(items))))
         fields[key] = field
         line.addWidget(field)
         d.body.addLayout(line)
