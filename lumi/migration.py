@@ -90,6 +90,16 @@ def _startup(run):
     log.info("Replaced Windfall startup entry")
 
 
+def _legacy_mcp(entry):
+    """Recognize old registrations without assuming every 'windfall' is ours."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("command"), str):
+        return False
+    name = Path(entry["command"]).name.casefold()
+    args = entry.get("args")
+    return (name == "windfall.exe" and args == ["--mcp"]
+            or name in {"python", "python.exe", "pythonw.exe"} and args == ["-m", "windfall.mcp"])
+
+
 def _codex(path):
     old = agents._read(path)
     if b"windfall" not in old.lower():
@@ -108,6 +118,8 @@ def _codex(path):
                 raise ValueError("Edited Codex block")
         elif name == "MCP" and marker not in text:
             # Plain user registration without managed block markers.
+            if not _legacy_mcp(servers["windfall"]) or servers["windfall"].keys() - {"command", "args"}:
+                continue
             match = re.search(r'''(?ms)^[ \t]*\[mcp_servers\.["']?windfall["']?\].*?(?=^[ \t]*\[|\Z)''', text)
         if not match:
             if name == "MCP":
@@ -118,8 +130,11 @@ def _codex(path):
             del servers["windfall"]
             servers.update(tomllib.loads(body)["mcp_servers"])
         else:
-            body = body.replace("Windfall", "Lumi")
-            expected["notify"] = tomllib.loads(body)["notify"]
+            port = agents._managed_port(expected.get("notify"), "codex", legacy=True)
+            if not port:
+                continue
+            expected["notify"] = agents._curl("codex", port) + ["--data-raw"]
+            body = "notify = " + json.dumps(expected["notify"], ensure_ascii=False) + "\n"
         text = text[:match.start()] + agents.toml_block(name, body) + text[match.end():]
     if text != old.decode("utf-8-sig"):
         if tomllib.loads(text) != expected:
@@ -135,17 +150,16 @@ def _claude(path):
     data = json.loads(old)
     servers = data.get("mcpServers", {})
     changed = False
-    if "windfall" in servers and "lumi" not in servers:
+    if _legacy_mcp(servers.get("windfall")) and "lumi" not in servers:
         exe, *args = mcp.command()
         servers["lumi"] = dict(servers.pop("windfall"), command=exe, args=args)
         changed = True
-    for groups in data.get("hooks", {}).values():
-        for group in groups:
-            for hook in group.get("hooks", []):
-                args = hook.get("args", [])
-                if args[:3] == ["-q", "-A", "Windfall-Agent-Hook"]:
-                    hook["args"] = [arg.replace("Windfall", "Lumi") for arg in args]
-                    changed = True
+    for event in agents._CLAUDE_EVENTS:
+        groups = data.get("hooks", {}).get(event, [])
+        for i, group in enumerate(groups):
+            if port := agents._managed_port(group, legacy=True):
+                groups[i] = agents._group(port)
+                changed = True
     if changed:
         agents._edit(path, old, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode(), True)
         log.info("Migrated Claude integration in %s", path.name)

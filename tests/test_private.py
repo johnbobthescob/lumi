@@ -1,9 +1,15 @@
+import _winapi
+import stat
+from pathlib import Path
+from types import SimpleNamespace
+
 import ntsecuritycon
+import pytest
 import win32api
 import win32con
 import win32security as security
 
-from lumi import api, private
+from lumi import agents, api, notes, private
 
 
 def descriptor(path):
@@ -66,8 +72,35 @@ def test_private_creation_and_tokens(tmp_path, monkeypatch):
 
 
 def test_private_replacement(tmp_path):
-    path = tmp_path / "config.lumi.bak"
-    private.atomic_write(path, b"original", private=True)
-    private.atomic_write(path, b"new", private=True)
-    assert_private(path)
-    assert path.read_bytes() == b"new"
+    config = tmp_path / "config"
+    config.write_bytes(b"original")
+    agents._edit(config, b"original", b"new", True)
+    agents._edit(config, b"new", b"latest", True)
+    backup = tmp_path / "config.lumi.bak"
+    assert_private(backup)
+    assert backup.read_bytes() == b"new"
+
+
+def test_linked_config_and_notes_targets(tmp_path, monkeypatch):
+    target = tmp_path / "target"
+    target.write_bytes(b"original")
+    lstat = Path.lstat
+    monkeypatch.setattr(Path, "lstat", lambda path: SimpleNamespace(
+        st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT) if path == target else lstat(path))
+    with pytest.raises(OSError, match="linked"):
+        agents._edit(target, b"original", b"edited", True)
+    with pytest.raises(OSError, match="linked"):
+        notes.write("edited", target)
+    assert target.read_bytes() == b"original"
+
+
+def test_reject_junction_before_writing(tmp_path):
+    folder = tmp_path / "real"
+    folder.mkdir()
+    link = tmp_path / "junction"
+    _winapi.CreateJunction(str(folder), str(link))
+    with pytest.raises(OSError, match="linked"):
+        agents._edit(link / "config.toml", b"", b"test", True)
+    with pytest.raises(OSError, match="linked"):
+        notes.write("test", link / "notes.txt")
+    assert not list(folder.iterdir())

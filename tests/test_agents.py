@@ -139,7 +139,8 @@ def test_install_preserves_others(kind, tmp_path):
     assert ":5000/" not in path.read_text(encoding="utf-8")
     agents.uninstall(kind)
     assert not agents.installed(kind)
-    assert len(list(tmp_path.glob("*.bak"))) == 3
+    backups = list(tmp_path.glob("*.bak"))
+    assert len(backups) == 1 and ":5001/" in backups[0].read_text(encoding="utf-8")
     if claude:
         assert json.loads(path.read_bytes()) == other
     else:
@@ -158,3 +159,34 @@ def test_notify_conflict_and_edited_block():
     path.write_bytes(path.read_bytes().replace(b"curl.exe", b"another.exe"))
     with pytest.raises(ValueError, match="edited"):
         agents.uninstall("codex")
+
+
+@pytest.mark.parametrize("change", ["command", "args", "timeout", "matcher"])
+def test_modified_claude_entry_is_not_managed(change):
+    path = agents.claude_path()
+    group = agents._group(1234)
+    hook = group["hooks"][0]
+    if change == "matcher":
+        group["matcher"] = "mine"
+    elif change == "args":
+        hook["args"].append("--verbose")
+    else:
+        hook[change] = "custom"
+    data = {"hooks": {"Stop": [group]}}
+    path.write_text(json.dumps(data))
+    agents.install("claude", 4321)
+    assert json.loads(path.read_bytes())["hooks"]["Stop"] == [group, agents._group(4321)]
+    agents.uninstall("claude")
+    assert json.loads(path.read_bytes()) == data
+
+
+def test_prunes_only_lumi_timestamped_backups(tmp_path):
+    path = agents.codex_path()
+    path.write_bytes(b"original")
+    old = tmp_path / "config.toml.lumi-1234567890.bak"
+    mine = tmp_path / "config.toml.lumi-personal.bak"
+    old.touch()
+    mine.touch()
+    agents._edit(path, b"original", b"modified", True)
+    assert not old.exists() and mine.exists()
+    assert (tmp_path / "config.toml.lumi.bak").read_bytes() == b"original"

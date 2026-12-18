@@ -18,6 +18,8 @@ import os
 import re
 from pathlib import Path
 
+from .private import atomic_write
+
 MAX_NOTES = 60
 MAX_CHARS = 200
 MAX_PROMPT = 1500
@@ -59,12 +61,9 @@ def read(file=None):
 
 def write(text, file=None):
     file = file or path()
-    file.parent.mkdir(parents=True, exist_ok=True)
     if not text.lstrip().startswith("#"):
         text = HEADER + text
-    tmp = file.with_suffix(".tmp")
-    tmp.write_text(text.rstrip() + "\n", encoding="utf-8")
-    tmp.replace(file)
+    atomic_write(file, (text.rstrip() + "\n").encode())
 
 
 def add(note, app="", file=None):

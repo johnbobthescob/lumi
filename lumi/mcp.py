@@ -252,14 +252,20 @@ def main():
 
 
 def command(executable=None, frozen=None):
-    exe = str(executable or sys.executable)
     if frozen is None:
         frozen = getattr(sys, "frozen", False)
-    return [exe, "--mcp"] if frozen else [exe, "-m", "lumi.mcp"]
+    exe = Path(executable or sys.executable)
+    if not exe.is_absolute():
+        raise ValueError("MCP registration requires an absolute executable path.")
+    if frozen:
+        return [str(exe), "--mcp"]
+    # Isolated mode ignores cwd and PYTHONPATH. Pass the checkout as data, never as code.
+    code = "import sys; sys.path.insert(0, sys.argv[1]); from lumi.mcp import main; main()"
+    return [str(exe), "-I", "-c", code, str(Path(__file__).resolve().parents[1])]
 
 
 def claude_command(executable=None, frozen=None):
-    """For source builds, use with an interpreter that can import lumi."""
+    """Use the running interpreter and this source checkout, or the frozen executable."""
     return subprocess.list2cmdline(
         ["claude", "mcp", "add", "--scope", "user", "lumi", "--", *command(executable, frozen)]
     )
@@ -267,11 +273,7 @@ def claude_command(executable=None, frozen=None):
 
 def codex_config(executable=None, frozen=None):
     exe, *args = command(executable, frozen)
-    body = f"[mcp_servers.lumi]\ncommand = {json.dumps(exe, ensure_ascii=False)}\nargs = {json.dumps(args)}\n"
-    if args[0] == "-m":
-        root = json.dumps(str(Path(__file__).resolve().parents[1]), ensure_ascii=False)
-        body += f'env = {{ PYTHONPATH = {root}, PYTHONSAFEPATH = "1" }}\n'
-    return body
+    return f"[mcp_servers.lumi]\ncommand = {json.dumps(exe, ensure_ascii=False)}\nargs = {json.dumps(args)}\n"
 
 
 def install(executable=None, frozen=None):

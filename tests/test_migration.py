@@ -114,7 +114,7 @@ def test_upgrade(tmp_path, monkeypatch, locked):
 @pytest.mark.parametrize("managed", [True, False])
 def test_codex_migration(tmp_path, managed):
     path = tmp_path / "config.toml"
-    body = '[mcp_servers.windfall]\ncommand = "old"\n'
+    body = '[mcp_servers.windfall]\ncommand = "python"\nargs = ["-m", "windfall.mcp"]\n'
     if managed:
         body = agents.toml_block("MCP", body).replace("# Lumi", "# Windfall")
     original = body + '[mcp_servers.other]\ncommand = "other"\n'
@@ -128,11 +128,40 @@ def test_codex_migration(tmp_path, managed):
 
 def test_claude_migration(tmp_path):
     path = tmp_path / ".claude.json"
-    path.write_text(json.dumps({"mcpServers": {"windfall": {"command": "old"}, "other": {}}}))
+    old = {"command": "Windfall.exe", "args": ["--mcp"]}
+    path.write_text(json.dumps({"mcpServers": {"windfall": old, "other": {}}}))
     migration._claude(path)
     servers = json.loads(path.read_bytes())["mcpServers"]
     assert set(servers) == {"lumi", "other"}
-    assert servers["lumi"]["args"] == ["-m", "lumi.mcp"]
+    assert [servers["lumi"]["command"], *servers["lumi"]["args"]] == mcp.command()
     path.write_text(json.dumps({"mcpServers": {"windfall": {}, "lumi": {"command": "custom"}}}))
     migration._claude(path)
     assert json.loads(path.read_bytes())["mcpServers"]["lumi"]["command"] == "custom"
+
+
+def test_custom_legacy_mcp_is_preserved(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[mcp_servers.windfall]\ncommand = "custom"\n')
+    migration._codex(path)
+    assert tomllib.loads(path.read_text())["mcp_servers"] == {"windfall": {"command": "custom"}}
+    path = tmp_path / ".claude.json"
+    data = {"mcpServers": {"windfall": {"command": "custom"}}}
+    path.write_text(json.dumps(data))
+    migration._claude(path)
+    assert json.loads(path.read_bytes()) == data
+
+
+def test_migrate_only_exact_legacy_hooks(tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "folder", lambda: tmp_path / "Lumi")
+    path = tmp_path / "settings.json"
+    custom = agents._group(1234, legacy=True)
+    custom["hooks"][0]["command"] = "custom"
+    path.write_text(json.dumps({"hooks": {"Stop": [agents._group(1234, legacy=True), custom]}}))
+    migration._claude(path)
+    assert json.loads(path.read_bytes())["hooks"]["Stop"] == [agents._group(1234), custom]
+    path = tmp_path / "config.toml"
+    args = agents._curl("codex", 1234, legacy=True) + ["--data-raw"]
+    body = "notify = " + json.dumps(args) + "\n"
+    path.write_text(agents.toml_block("notify", body).replace("# Lumi", "# Windfall"))
+    migration._codex(path)
+    assert tomllib.loads(path.read_text())["notify"] == agents._curl("codex", 1234) + ["--data-raw"]

@@ -1,7 +1,9 @@
 import json
 import os
 import subprocess
+import sys
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -50,6 +52,8 @@ def tool(name, **args):
 
 
 def test_stdio(tmp_path, bridge):
+    # Neither a malicious current directory nor PYTHONPATH may shadow Lumi.
+    (tmp_path / "lumi.py").write_text("raise RuntimeError('shadowed')")
     messages = [
         rpc("initialize", protocolVersion="2025-03-26"),
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -65,7 +69,8 @@ def test_stdio(tmp_path, bridge):
         input=wire.encode(),
         capture_output=True,
         timeout=10,
-        env={**os.environ, "APPDATA": str(tmp_path)},
+        cwd=tmp_path,
+        env={**os.environ, "APPDATA": str(tmp_path), "PYTHONPATH": str(tmp_path)},
         check=True,
     )
     parse, init, ping, tools, status, fallback, unknown = map(json.loads, run.stdout.splitlines())
@@ -149,7 +154,11 @@ def test_config_coexists_with_hooks(tmp_path):
     path.write_bytes(original)
     exe = r"C:\Wind fall\Lumi.exe"
     assert mcp.claude_command(exe, True) == f'claude mcp add --scope user lumi -- "{exe}" --mcp'
-    assert mcp.claude_command("python", False).endswith("-- python -m lumi.mcp")
+    assert mcp.command()[:3] == [sys.executable, "-I", "-c"]
+    assert mcp.command()[-1] == str(Path(mcp.__file__).resolve().parents[1])
+    assert mcp.claude_command().endswith("-- " + subprocess.list2cmdline(mcp.command()))
+    with pytest.raises(ValueError, match="absolute"):
+        mcp.claude_command("python", False)
     mcp.install(exe, True)
     assert mcp.installed()
     assert "No change" in mcp.install(exe, True)
@@ -157,8 +166,9 @@ def test_config_coexists_with_hooks(tmp_path):
     agents.install("codex", 1234)
     settings = tomllib.loads(path.read_text(encoding="utf-8"))
     assert settings["mcp_servers"]["lumi"] == {"command": exe, "args": ["--mcp"]}
-    mcp.install("python", False)
-    assert "PYTHONSAFEPATH" in path.read_text(encoding="utf-8")
+    mcp.install()
+    config = tomllib.loads(path.read_text(encoding="utf-8"))["mcp_servers"]["lumi"]
+    assert [config["command"], *config["args"]] == mcp.command()
     mcp.uninstall()
     assert agents.installed("codex") and not mcp.installed()
     agents.uninstall("codex")
