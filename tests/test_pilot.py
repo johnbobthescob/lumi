@@ -877,3 +877,78 @@ def test_normal_use_stays_prompt_free():
     assert not review_reason(Action("keys", text="tab tab"), "Username", process="brave.exe")
     assert not review_reason(Action("scroll", point=(200, 200), number=-5), "", process="brave.exe")
     assert not review_reason(Action("click", point=(200, 200)), "Documentation", process="brave.exe")
+
+
+def test_m1c_m1d_desktop_inspection_failure_and_glide_swap_fail_closed(monkeypatch):
+    import threading
+
+    from lumi import workspace
+
+    class FakeControl:
+        def __init__(self, name, rid=(1, 1)):
+            self.Name = name
+            self.ControlTypeName = "ButtonControl"
+            self.AutomationId = ""
+            self.IsPassword = False
+            self._rid = rid
+
+        def GetRuntimeId(self):
+            return self._rid
+
+    desk = object.__new__(workspace.Desktop)
+    desk.rect = (0, 0, 1920, 1080)
+    desk.main = True
+    desk.lent = None
+    desk._pending = None
+    desk.target_process = ""
+    desk.release = Mock()
+    desk.borrow = Mock()
+    desk.front = Mock()
+    desk.touched = Mock(return_value=False)
+
+    monkeypatch.setattr(workspace, "safe_window", lambda hwnd: ("app.exe", "Window"))
+    monkeypatch.setattr(workspace.win.user, "GetAncestor", lambda hwnd, flags: 100)
+    monkeypatch.setattr(workspace.win.gui, "WindowFromPoint", lambda xy: 100)
+    monkeypatch.setattr(workspace.win.gui, "GetForegroundWindow", lambda: 100)
+    monkeypatch.setattr(workspace.win.gui, "GetWindowText", lambda hwnd: "Window")
+
+    view = View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 100, "app.exe • Window", {}, {})
+    stop = threading.Event()
+    sent = []
+    monkeypatch.setattr(workspace.win, "send", lambda evs: sent.append(("send", evs)))
+
+    # M1c: UIA error or None on ControlFromPoint / GetFocusedControl fails closed for click/type/key/keys.
+    monkeypatch.setattr(workspace.win.auto, "ControlFromPoint", Mock(side_effect=OSError("UIA failed")))
+    with pytest.raises(RuntimeError, match="Cannot verify"):
+        desk.identify(view, parse_line({"do": "click", "x": 50, "y": 50}, SIZE), stop)
+    monkeypatch.setattr(workspace.win.auto, "ControlFromPoint", Mock(return_value=None))
+    with pytest.raises(RuntimeError, match="Cannot verify"):
+        desk.execute(view, parse_line({"do": "click", "x": 50, "y": 50}, SIZE), "", stop)
+
+    # Scrolling still works even if UIA ControlFromPoint fails.
+    scroll = parse_line({"do": "scroll", "x": 50, "y": 50, "amount": -3}, SIZE)
+    assert desk.identify(view, scroll, stop) == ""
+
+    monkeypatch.setattr(workspace.win.auto, "GetFocusedControl", Mock(side_effect=OSError("UIA failed")))
+    for body in ({"do": "type", "text": "x"}, {"do": "key", "keys": "enter"}, {"do": "keys", "seq": ["a"]}):
+        act = parse_line(body, SIZE)
+        with pytest.raises(RuntimeError, match="Cannot verify"):
+            desk.identify(view, act, stop)
+        with pytest.raises(RuntimeError, match="Cannot verify"):
+            desk.execute(view, act, "", stop)
+    assert sent == []
+
+    # M1d: target changing during glide is refused before SendInput.
+    ctrl = [FakeControl("Next", rid=(1, 1))]
+    monkeypatch.setattr(workspace.win.auto, "ControlFromPoint", lambda x, y: ctrl[0])
+
+    def swap_during_glide(xy, stop):
+        ctrl[0] = FakeControl("Delete forever", rid=(1, 2))
+
+    monkeypatch.setattr(workspace, "glide", swap_during_glide)
+    click = parse_line({"do": "click", "x": 50, "y": 50}, SIZE)
+    target = desk.identify(view, click, stop)
+    assert target == "Next"
+    with pytest.raises(Changed, match="target changed"):
+        desk.execute(view, click, target, stop)
+    assert sent == []

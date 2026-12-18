@@ -241,11 +241,14 @@ def _uia_prop(item, attr, default=""):
 
 def _control_info(item, hwnd=0, app="", title=""):
     if not item:
-        return hwnd, app, title, "", "", "", None, False
+        raise RuntimeError("Cannot verify the target control.")
     name = str(_uia_prop(item, "Name")).strip()[:150]
     role = str(_uia_prop(item, "ControlTypeName") or _uia_prop(item, "ControlType"))
     auto_id = str(_uia_prop(item, "AutomationId")).strip()[:80]
-    password = bool(_uia_prop(item, "IsPassword", False))
+    try:
+        password = bool(getattr(item, "IsPassword", False))
+    except (OSError, COMError) as exc:
+        raise RuntimeError("Cannot verify the target control.") from exc
     rid = None
     get_rid = getattr(item, "GetRuntimeId", None)
     if callable(get_rid):
@@ -408,8 +411,10 @@ class Desktop:
         app, title = safe_window(hwnd)
         try:
             item = win.auto.ControlFromPoint(*xy)
-        except (OSError, COMError):
-            item = None
+        except (OSError, COMError) as exc:
+            raise RuntimeError("Cannot verify the target control.") from exc
+        if item is None:
+            raise RuntimeError("Cannot verify the target control.")
         return _control_info(item, hwnd, app, title)
 
     def _focused_info(self):
@@ -420,8 +425,10 @@ class Desktop:
             title = ""
         try:
             item = win.auto.GetFocusedControl()
-        except (OSError, COMError):
-            item = None
+        except (OSError, COMError) as exc:
+            raise RuntimeError("Cannot verify the focused control.") from exc
+        if item is None:
+            raise RuntimeError("Cannot verify the focused control.")
         return _control_info(item, hwnd, app, title)
 
     def _verify_point(self, view, act, expected, pending):
@@ -476,6 +483,14 @@ class Desktop:
                 raise RuntimeError("No exact match in installed apps.")
             return "Start menu: " + entry[0]
         if act.point:
+            if act.verb in ("move", "scroll"):
+                for p in (act.point, act.end):
+                    if p:
+                        xy = view.position(p)
+                        if not inside(self.rect, *xy):
+                            raise Changed("That point is off the screen.")
+                        safe_window(win.user.GetAncestor(win.gui.WindowFromPoint(xy), 2))
+                return ""
             infos = tuple(self._point_info(view.position(p)) for p in (act.point, act.end) if p)
             self._pending = (act, infos)
             self.target_process = next((i[1] for i in infos if i[1] in IDE_PROCESSES), infos[0][1] if infos else "")
@@ -623,6 +638,8 @@ class Desktop:
             return ""
         check(stop)
         safe_window(win.user.GetAncestor(win.gui.WindowFromPoint(xy), 2))
+        if act.verb in ("click", "double", "right", "drag"):
+            self._verify_point(view, act, expected, pending)
         if act.verb == "drag":
             win.send([win.mouse(2)])
             try:

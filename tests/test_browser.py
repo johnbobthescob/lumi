@@ -12,6 +12,7 @@ from lumi.browser import NOTE, BrowserDesk
 from lumi.drive import Drive
 from lumi.pilot import Task, context, parse_line
 from lumi.providers import CODEX
+from lumi.workspace import View
 
 
 class FakeBrowser:
@@ -429,3 +430,177 @@ def test_h2_browser_space_shift_enter_and_mid_sequence_recheck(desk, monkeypatch
     with pytest.raises(Changed):
         desk.execute(view, seq, label, stop)
     assert sent == ["tab"]
+
+
+def test_m1a_cross_origin_iframe_and_closed_shadow_require_approval(desk):
+    from lumi.providers import Stopped
+
+    stop = threading.Event()
+    view = desk.observe(stop)
+    task = Task("enter details", CODEX, "terra", full_trust=True)
+
+    # Focus ending on a cross-origin iframe or closed shadow host needs explicit approval for type/submit/keys.
+    for focused in (
+        {"tag": "iframe", "type": "", "label": "", "password": False},
+        {"tag": "my-card", "type": "", "label": "", "password": False, "opaque": True},
+    ):
+        desk.browser.focused.update(focused)
+        for body in (
+            {"do": "type", "text": "4242"},
+            {"do": "key", "keys": "enter"},
+            {"do": "key", "keys": "space"},
+            {"do": "keys", "seq": ["a"]},
+        ):
+            decline = Mock(return_value=False)
+            with pytest.raises(Stopped):
+                task.authorize(desk, view, parse_line(body, view.image.size), decline)
+            decline.assert_called_once()
+        # Navigation keys stay prompt-free.
+        approve = Mock(return_value=True)
+        task.authorize(desk, view, parse_line({"do": "key", "keys": "tab"}, view.image.size), approve)
+        approve.assert_not_called()
+
+
+def test_m1b_target_at_resolves_interactive_ancestor_and_fails_closed():
+    from lumi.browser import _TARGET_ANCESTOR_JS, Browser
+    from lumi.pilot import Action, review_reason
+
+    assert "closest(" in _TARGET_ANCESTOR_JS
+    assert "[role=button]" in _TARGET_ANCESTOR_JS
+
+    # Clicking <svg> inside <button aria-label="Delete account"> resolves to the button ancestor.
+    b = Browser()
+    seen = []
+
+    def fake_call(method, **params):
+        seen.append((method, params))
+        if method == "DOM.getNodeForLocation":
+            return {"backendNodeId": 42, "frameId": "f1"}
+        if method == "DOM.describeNode":
+            return {"node": {"localName": "svg", "attributes": ["class", "trash-icon"]}}
+        if method == "Page.createIsolatedWorld":
+            return {"executionContextId": 7}
+        if method == "DOM.resolveNode":
+            return {"object": {"objectId": "obj-42"}}
+        if method == "Runtime.callFunctionOn":
+            return {"result": {"value": {
+                "tag": "button", "role": "", "type": "", "autocomplete": "",
+                "label": "Delete account", "password": False, "dialog": False, "opaque": False,
+            }}}
+        return {}
+
+    b.call = fake_call
+    info = b.target_at(100, 200)
+    assert info["tag"] == "button" and info["label"] == "Delete account" and info["backend_id"] == 42
+    assert review_reason(Action("click", point=(100, 200)), info["label"])
+
+    # Ordinary link ancestor (<svg> inside <a>Documentation</a>) stays prompt-free.
+    def fake_link(method, **params):
+        if method == "Runtime.callFunctionOn":
+            return {"result": {"value": {
+                "tag": "a", "role": "", "type": "", "autocomplete": "",
+                "label": "Documentation", "password": False, "dialog": False, "opaque": False,
+            }}}
+        return fake_call(method, **params)
+
+    b.call = fake_link
+    link_info = b.target_at(100, 200)
+    assert link_info["tag"] == "a" and link_info["label"] == "Documentation"
+    assert not review_reason(Action("click", point=(100, 200)), link_info["label"])
+
+    # M1c: CDP errors in target_at fail closed instead of returning an empty target.
+    b.call = Mock(side_effect=RuntimeError("CDP error"))
+    with pytest.raises(RuntimeError, match="Cannot verify"):
+        b.target_at(100, 200)
+
+
+def test_m1c_browser_inspection_errors_fail_closed(desk, monkeypatch):
+    monkeypatch.setattr(desk.browser, "target_at", Mock(side_effect=RuntimeError("CDP down")))
+    with pytest.raises(RuntimeError, match="CDP down"):
+        act_on(desk, {"do": "click", "x": 100, "y": 100})
+    assert not any(c[0] == "mousePressed" for c in desk.browser.calls)
+
+    # Scrolling still works smoothly without needing target_at.
+    act_on(desk, {"do": "scroll", "x": 100, "y": 100, "amount": -4})
+    assert any(c[0] == "mouseWheel" for c in desk.browser.calls)
+
+    # Focus inspection failure refuses type/key/keys.
+    monkeypatch.setattr(desk.browser, "call", Mock(side_effect=RuntimeError("isolated world failed")))
+    for body in ({"do": "type", "text": "hi"}, {"do": "key", "keys": "enter"}, {"do": "keys", "seq": ["a"]}):
+        with pytest.raises(RuntimeError):
+            stop = threading.Event()
+            view = View(Image.new("RGB", (1088, 510)), (0, 0, 1280, 600), 0, "x", {}, {})
+            desk.identify(view, parse_line(body, view.image.size), stop)
+
+
+def test_m1d_target_changing_during_browser_glide_is_refused(desk, monkeypatch):
+    from lumi.pilot import Changed
+
+    stop = threading.Event()
+    view = desk.observe(stop)
+    desk.browser.node = ("button", {}, "Next")
+    click = parse_line({"do": "click", "x": 100, "y": 100}, view.image.size)
+    label = desk.identify(view, click, stop)
+    assert label == "Next"
+
+    real_glide = desk.glide_to
+
+    def swap_during_glide(x, y, **kw):
+        real_glide(x, y, **kw)
+        desk.browser.node = ("button", {}, "Delete forever")
+        desk.browser.backend_id = 99
+
+    monkeypatch.setattr(desk, "glide_to", swap_during_glide)
+    with pytest.raises(Changed, match="target changed"):
+        desk.execute(view, click, label, stop)
+    assert not any(c[0] == "mousePressed" for c in desk.browser.calls)
+
+
+@pytest.mark.parametrize("bad_url", [
+    "http://127.0.0.1:8080/admin",
+    "http://169.254.169.254/latest/meta-data/",
+    "file:///C:/Windows/win.ini",
+])
+def test_m2_observe_and_execute_block_private_redirect(desk, monkeypatch, bad_url):
+    screenshot = Mock(wraps=desk.browser.screenshot)
+    monkeypatch.setattr(desk.browser, "screenshot", screenshot)
+    desk.browser.tab_list[0]["url"] = bad_url
+    desk.browser.calls.clear()
+
+    # Direct observe() refuses, never takes a screenshot, and navigates to about:blank.
+    with pytest.raises(RuntimeError, match="Blocked redirect"):
+        desk.observe(threading.Event())
+    screenshot.assert_not_called()
+    assert ("Page.navigate", {"url": "about:blank"}) in desk.browser.calls
+
+    # Full Task.run() never sends a screenshot to the model.
+    chat = Mock(primed=False)
+    with pytest.raises(RuntimeError, match="Blocked redirect"):
+        Task("open example", CODEX, "terra", conversation=chat, instant=False).run(desk, lambda *a: None, None)
+    chat.ask.assert_not_called()
+    screenshot.assert_not_called()
+
+    # execute() also blocks input on a redirected tab.
+    desk.browser.calls.clear()
+    view = View(Image.new("RGB", (1088, 510)), (0, 0, 1280, 600), 0, "x", {}, {})
+    with pytest.raises(RuntimeError, match="Blocked redirect"):
+        desk.execute(view, parse_line({"do": "click", "x": 100, "y": 100}, view.image.size), "", threading.Event())
+    assert not any(c[0] == "mousePressed" for c in desk.browser.calls)
+
+
+def test_m2_observe_allows_about_blank_preview_and_named_host(desk):
+    # about:blank is allowed.
+    desk.browser.tab_list[0]["url"] = "about:blank"
+    assert desk.observe(threading.Event()) is not None
+
+    # Registered build preview file:// URL is allowed for that target.
+    preview_url = "file:///C:/Users/test/Lumi/demo/index.html"
+    desk.browser.tab_list[0]["url"] = preview_url
+    desk.windows.previews[desk.target] = (preview_url, Mock())
+    assert desk.observe(threading.Event()) is not None
+
+    # Explicitly user-named localhost is allowed.
+    desk.windows.previews.clear()
+    desk.browser.tab_list[0]["url"] = "http://localhost:3000/app"
+    desk.allowed_hosts = frozenset({"localhost"})
+    assert desk.observe(threading.Event()) is not None
