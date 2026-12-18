@@ -39,9 +39,24 @@ def executable(client):
         )
         if extra.is_file():
             path = str(extra)
+    if not path and client == CODEX:
+        # npm installs a .cmd shim. Launch its native x64 binary directly.
+        shim = shutil.which("codex.cmd")
+        prefix = Path(shim).parent if shim else Path(os.environ["APPDATA"]) / "npm"
+        package = prefix / "node_modules/@openai/codex"
+        for root in (package / "node_modules/@openai/codex-win32-x64", package,
+                     package.parent / "codex-win32-x64"):
+            binary = root / "vendor/x86_64-pc-windows-msvc/codex/codex.exe"
+            if binary.is_file():
+                return str(binary)
     if not path:
         raise RuntimeError(f"Install the official {client} CLI, then restart Lumi.")
     return path
+
+
+def ready_clients(status):
+    return [client for client in CLIENTS
+            if status.get(client) and status[client] not in ("Install", "Sign in", "Check login")]
 
 
 def account(client):

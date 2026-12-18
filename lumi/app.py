@@ -37,7 +37,18 @@ from .listen import warm as warm_speech
 from .live import Live
 from .overlay import Border, Pill, preferences
 from .plan import BACKGROUND, DRIVE, GUIDE, LIMIT, LOCAL_HELP, local_request
-from .providers import CLIENTS, CODEX, HIDDEN, LOCAL, Stopped, account, ask, login
+from .providers import (
+    CLAUDE,
+    CLIENTS,
+    CODEX,
+    HIDDEN,
+    LOCAL,
+    Stopped,
+    account,
+    ask,
+    login,
+    ready_clients,
+)
 from .session import Session
 from .shortcuts import Interrupt
 from .voice import DIRECT, LIVE, WINDOWS, WISPR
@@ -117,6 +128,7 @@ class Window(Drive, Live, Extras, QWidget):
         if self.client not in (*CLIENTS, LOCAL):
             self.client = CODEX
         self.status = {LOCAL: "Offline"}
+        self.setup_sheet = None
         self.catalog = []
         self.loading_models = True
         self.closing = False
@@ -561,8 +573,64 @@ class Window(Drive, Live, Extras, QWidget):
         threading.Thread(target=load, daemon=True).start()
 
     def set_accounts(self, status):
+        first_check = CODEX not in self.status
         self.status = status
+        ready = ready_clients(status)
+        if ready and (self.setup_sheet or not self.settings.contains("client")) and self.client not in ready:
+            self.client = ready[0]
+            self.settings.setValue("client", self.client)
         self.show_client()
+        if self.setup_sheet:
+            if ready:
+                self.setup_sheet.accept()
+            else:
+                self.update_setup()
+        elif first_check and not ready and self.client != LOCAL and not self.closing:
+            self.provider_setup()
+
+    def provider_setup(self):
+        sheet = self.setup_sheet = Sheet(self, "Connect a provider")
+        sheet.info("Choose one provider. Run its commands in PowerShell, finish signing in, then check again.")
+        self.setup_rows = {}
+        for client, install, signin in [
+            (CODEX, "npm i -g @openai/codex", "codex login"),
+            (CLAUDE, "irm https://claude.ai/install.ps1 | iex", "claude auth login"),
+        ]:
+            card = frame()
+            layout = box(card, True, 12)
+            title = label("", "accent")
+            layout.addWidget(title)
+            commands = label("")
+            commands.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            layout.addWidget(commands)
+            self.setup_rows[client] = (title, commands, install, signin)
+            sheet.body.addWidget(card)
+
+        def retry():
+            self.check_again.setDisabled(True)
+            self.check_again.setText("Checking...")
+            self.refresh()
+
+        def closed():
+            self.setup_sheet = None
+            self.setup_rows.clear()
+            sheet.deleteLater()
+
+        self.check_again = button("Check again", retry, name="primary")
+        sheet.body.addWidget(self.check_again)
+        sheet.finished.connect(closed)
+        self.update_setup()
+        sheet.open()
+
+    def update_setup(self):
+        labels = {"Install": "Not installed", "Sign in": "Signed out", "Check login": "Could not verify login"}
+        for client, (title, commands, install, signin) in self.setup_rows.items():
+            state = self.status[client]
+            title.setText(f"{client}  -  {labels[state]}")
+            commands.setText(f"{install}\n{signin}" if state == "Install" else signin)
+        self.check_again.setText("Check again")
+        self.check_again.setEnabled(True)
+        self.setup_sheet.adjustSize()
 
     def model_id(self):
         selected = self.settings.value("model/" + self.client, "")
