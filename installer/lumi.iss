@@ -22,6 +22,9 @@ RestartApplications=no
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "{#DistDir}\Lumi\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -37,4 +40,10 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if FileExists(ExpandConstant('{app}\uninstall.ps1')) then
     Result := 'Please uninstall the PowerShell version of Lumi first. Your data will be kept.';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Lumi');
 end;
