@@ -196,7 +196,7 @@ def toml_block(name, body):
     return f"{marker} begin {digest}\n{body}{marker} end\n"
 
 
-def toml_edit(path, name, body, apply=False, check=False):
+def toml_edit(path, name, body, apply=False, check=False, verify=None):
     """Only replace intact Lumi blocks. Validate the whole file before writing."""
     old = _read(path)
     text = old.decode("utf-8-sig")
@@ -207,8 +207,8 @@ def toml_edit(path, name, body, apply=False, check=False):
     if match:
         if hashlib.sha256(match[2].replace("\r\n", "\n").encode()).hexdigest() != match[1]:
             raise ValueError(f"The Lumi {name} configuration was edited. Please review {path}.")
-        if name == "notify" and not _managed_port(settings.get("notify"), "codex"):
-            raise ValueError(f"Unrecognized Codex notify hook. Please review {path}.")
+        if verify and not verify(settings, match[2]):
+            raise ValueError(f"Unrecognized Codex {name} hook. Please review {path}.")
         text = text[: match.start()] + text[match.end() :]
     elif marker + " begin" in text:
         raise ValueError(f"Invalid configuration marker in {path}")
@@ -311,6 +311,15 @@ def _claude(port, apply=False, check=False):
     return _edit(path, old, (json.dumps(settings, ensure_ascii=False, indent=2) + "\n").encode(), apply)
 
 
+def _codex_notify(settings, block_text):
+    block = tomllib.loads(block_text)
+    return (
+        list(block) == ["notify"]
+        and block["notify"] == settings.get("notify")
+        and bool(_managed_port(block["notify"], "codex"))
+    )
+
+
 def _hooks(kind, port=None, apply=False, check=False):
     if kind == "claude":
         return _claude(port, apply, check)
@@ -318,7 +327,7 @@ def _hooks(kind, port=None, apply=False, check=False):
         raise ValueError("Choose claude or codex")
     args = _curl(kind, port) + ["--data-raw"] if port else None
     body = "notify = " + json.dumps(args, ensure_ascii=False) + "\n" if args else None
-    return toml_edit(codex_path(), "notify", body, apply, check)
+    return toml_edit(codex_path(), "notify", body, apply, check, verify=_codex_notify)
 
 
 def installed(kind):

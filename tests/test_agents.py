@@ -190,3 +190,22 @@ def test_prunes_only_lumi_timestamped_backups(tmp_path):
     agents._edit(path, b"original", b"modified", True)
     assert not old.exists() and mine.exists()
     assert (tmp_path / "config.toml.lumi.bak").read_bytes() == b"original"
+
+
+def test_codex_notify_bom_and_unrecognized_block():
+    path = agents.codex_path()
+    agents.install("codex", 5000)
+    raw = path.read_bytes().rstrip(b"\r\n")
+    path.write_bytes(b"\xef\xbb\xbf" + raw)
+    assert agents.installed("codex") is True
+    agents.uninstall("codex")
+    assert agents.installed("codex") is False
+
+    # Even with a valid block digest, Codex hooks reject definitions Lumi does not own.
+    path.write_bytes(agents.toml_block("notify", 'notify = ["echo"]\n').encode())
+    with pytest.raises(ValueError, match="Unrecognized Codex notify hook"):
+        agents.installed("codex")
+    with pytest.raises(ValueError, match="Unrecognized Codex notify hook"):
+        agents.install("codex", 5000)
+    with pytest.raises(ValueError, match="Unrecognized Codex notify hook"):
+        agents.uninstall("codex")
