@@ -113,7 +113,7 @@ SERVICES = {
         'End with next "look" to read the receipt, then tell the user. Never poll or claim completion.'),
         "Handing off the build…", False,
     ),
-    "builds": ('{"do":"builds"}   check build status and preview errors, optionally by project. End with next "look".', "Checking builds", False),
+    "builds": ('{"do":"builds"}   check build status and preview errors, optionally by project; add "open":true to pop open the built app/game immediately. End with next "look".', "Checking builds", False),
     "agents": ('{"do":"agents"}   what the user\'s coding agents (Claude Code, Codex) are doing right now: working, waiting for them, done', "Checking your agents", False),
     "activity": ('{"do":"activity","find":"TypeError","minutes":120}   search what was on the user\'s screen and clipboard earlier (apps, titles, URLs, visible text); omit find for a summary of the last minutes. For "what was that error / site / thing I copied"', "Looking back", False),
     "queue": ('{"do":"queue","task":"research Rust UIA crates","lane":"Orange","when":"later"}   add a task to do later ("later", "tomorrow morning", "in 2 hours"); {"do":"queue"} lists the queue', "Updating the queue", False),

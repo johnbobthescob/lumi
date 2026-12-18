@@ -919,7 +919,7 @@ class Extras:
     def services_for_task(self, task=None, lane=PRIMARY):
         services = {
             "agents": lambda a: self.board.summary(),
-            "builds": lambda a: self.builder.status(a.get("project", "")),
+            "builds": self.svc_builds,
             "activity": self.svc_activity,
             "queue": self.svc_queue,
             "remind": self.svc_remind,
@@ -943,6 +943,22 @@ class Extras:
             services["build"] = handoff
         return services
 
+    def svc_builds(self, args):
+        project = args.get("project") or ""
+        if args.get("open") is True:
+            return self._open_build(project)
+        return self.builder.status(project)
+
+    def _open_build(self, project=""):
+        name, target = self.builder.open_target(project)
+        if target is None:
+            return "No built project found to open yet."
+        try:
+            os.startfile(target)
+        except OSError:
+            return f"Couldn't open {name}."
+        return f"Opened {name} ({target.name})."
+
     def svc_build(self, args, lane=PRIMARY):
         from . import build
 
@@ -951,6 +967,8 @@ class Extras:
             return self.builder.cancel(project)
         if args.get("status") is True:
             return self.builder.status(project)
+        if args.get("open") is True:
+            return self._open_build(project)
         request = args.get("request")
         if not isinstance(request, str) or not request.strip():
             return "Tell me what you want built or changed."
@@ -983,6 +1001,12 @@ class Extras:
             screen = self.settings.value("screen", screens.MAIN)
             self.say_extra(f"Your {name} is ready. I'm opening it in my browser.")
             self.light.submit(self._preview_build, job, screen)
+        elif (job.folder / "index.html").is_file():
+            try:
+                os.startfile(job.folder / "index.html")
+                self.say_extra(f"Your {name} is ready. I've opened it for you.")
+            except OSError:
+                self.say_extra(f"Your {name} is ready in Windfall Projects. Open it from Coding agents in the tray.")
         else:
             self.say_extra(f"Your {name} is ready in Windfall Projects. Open it from Coding agents in the tray.")
 

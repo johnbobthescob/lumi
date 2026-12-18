@@ -122,6 +122,8 @@ def test_agent_commands(tmp_path):
     assert build.command("codex", "codex.cmd", tmp_path) == [
         "codex.cmd", "exec", "--sandbox", "workspace-write", "--cd", str(tmp_path), "--skip-git-repo-check",
         "--ignore-user-config", "--ignore-rules", "--ephemeral",
+        "-c", 'approval_policy="never"',
+        "-c", 'windows.sandbox="unelevated"',
         "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
         "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
         "-c", "mcp_servers={}", "--disable", "hooks", "--disable", "plugins", "--disable", "apps", "-",
@@ -159,7 +161,7 @@ def test_follow_up_summary_errors_and_log(manager):
 
 
 def test_usage_blocks_before_creation(manager, monkeypatch):
-    monkeypatch.setattr(usage, "limits", lambda: {"primary": {"used_percent": 85}})
+    monkeypatch.setattr(usage, "limits", lambda: {"primary": {"used_percent": 99}})
     with pytest.raises(ValueError, match="plan limit"):
         manager.start("snake", "build a game")
     assert not manager.root.exists()

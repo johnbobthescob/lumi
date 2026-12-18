@@ -101,6 +101,8 @@ def command(agent, exe, folder):
         return [
             exe, "exec", "--sandbox", "workspace-write", "--cd", str(folder), "--skip-git-repo-check",
             "--ignore-user-config", "--ignore-rules", "--ephemeral",
+            "-c", 'approval_policy="never"',
+            "-c", 'windows.sandbox="unelevated"',
             "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
             "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
             "-c", "mcp_servers={}", "--disable", "hooks", "--disable", "plugins", "--disable", "apps", "-",
@@ -258,9 +260,16 @@ class Builder:
         if not isinstance(request, str) or not request.strip() or len(request) > 4000:
             raise ValueError("Give a coding request of up to 4,000 characters.")
         agent, exe = choose(builder)
-        advice = usage.advise([], {"client": CLIENTS[agent], "limits": usage.limits()})
-        if advice["background"] is None:
-            raise ValueError(f"Your {CLIENTS[agent]} plan limit is nearly used up. Try again after it resets.")
+        used = max(
+            (
+                w.get("used_percent", 0)
+                for w in (usage.limits() or {}).values()
+                if isinstance(w, dict) and isinstance(w.get("used_percent"), (int, float))
+            ),
+            default=0,
+        )
+        if agent == "codex" and used >= 99:
+            raise ValueError(f"Your {CLIENTS[agent]} plan limit is used up. Try again after it resets.")
         with self._lock:
             if self._closed:
                 raise ValueError("Windfall is closing.")
@@ -317,6 +326,27 @@ class Builder:
         self._report(job)
         if not closed:
             self.finished(job)
+
+    def open_target(self, name=""):
+        """Return (project, Path) to index.html or project folder for a completed build, else (None, None)."""
+        project = slug(name) if name else ""
+        with self._lock:
+            for job in reversed(self._jobs.values()):
+                if project and job.project != project:
+                    continue
+                page = job.folder / "index.html"
+                if page.is_file():
+                    return job.project, page
+                if job.folder.is_dir():
+                    return job.project, job.folder
+        if project:
+            folder = (self.root or Path.home() / "Windfall Projects") / project
+            page = folder / "index.html"
+            if page.is_file():
+                return project, page
+            if folder.is_dir():
+                return project, folder
+        return None, None
 
     def status(self, name=""):
         project = slug(name) if name else ""
