@@ -336,7 +336,7 @@ class Extras:
         if not message or self.closing:
             return
         if hasattr(self, "say_checkin") and not (self.work or self.driving):
-            self.say_checkin(message)
+            self.say_checkin(message, record=False)
         elif self.live:
             self.pill.add("Lumi", message)
 

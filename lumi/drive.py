@@ -177,6 +177,8 @@ class Drive:
             self.live = True
             self.auto_mic = False
             self.pill.reset()
+        if hasattr(self, "prepare_voice"):
+            self.prepare_voice()
         self.input.clear()
         browser = workspace == BROWSER_MODE
         self.lanes = Lanes(browser)

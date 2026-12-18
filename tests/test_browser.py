@@ -604,3 +604,45 @@ def test_m2_observe_allows_about_blank_preview_and_named_host(desk):
     desk.browser.tab_list[0]["url"] = "http://localhost:3000/app"
     desk.allowed_hosts = frozenset({"localhost"})
     assert desk.observe(threading.Event()) is not None
+
+
+def test_l2_browser_http_uses_direct_loopback_connection(monkeypatch):
+    import http.client
+
+    from lumi.browser import Browser
+
+    seen = []
+
+    class FakeResp:
+        def __init__(self, status, data):
+            self.status = status
+            self._data = data
+
+        def read(self):
+            return self._data
+
+    responses = [FakeResp(200, b'{"Browser":"Brave"}'), FakeResp(200, b"Target activated"), FakeResp(500, b"err")]
+
+    class FakeConn:
+        def __init__(self, host, port, timeout=None):
+            seen.append((host, port, timeout))
+            self.closed = False
+
+        def request(self, method, path):
+            seen.append((method, path))
+
+        def getresponse(self):
+            return responses.pop(0)
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setenv("HTTP_PROXY", "http://10.0.0.99:9999")
+    monkeypatch.setattr(http.client, "HTTPConnection", FakeConn)
+    b = Browser()
+    b.port = 9222
+    assert b.http("/json/version") == {"Browser": "Brave"}
+    assert b.http("/json/activate/1") == "Target activated"
+    with pytest.raises(OSError, match="HTTP 500"):
+        b.http("/json/list")
+    assert seen[0] == ("127.0.0.1", 9222, 3) and seen[1] == ("GET", "/json/version")

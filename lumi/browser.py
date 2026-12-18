@@ -25,7 +25,6 @@ import subprocess
 import threading
 import time
 import urllib.parse
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from html import unescape
@@ -206,13 +205,16 @@ class Browser:
         try:
             self.http("/json/version", timeout=timeout)
             return True
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             return False
 
     def http(self, path, method="GET", timeout=3):
-        request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method)
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read()
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)) as conn:
+            conn.request(method, path)
+            resp = conn.getresponse()
+            body = resp.read()
+            if resp.status >= 400:
+                raise OSError(f"HTTP {resp.status}")
         try:
             return json.loads(body)
         except ValueError:
