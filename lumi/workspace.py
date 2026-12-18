@@ -221,6 +221,32 @@ def move_onto(hwnd, rect):
     return True
 
 
+def _uia_prop(item, attr, default=""):
+    try:
+        value = getattr(item, attr, default)
+        return default if value is None else value
+    except (OSError, COMError):
+        return default
+
+
+def _control_info(item, hwnd=0, app="", title=""):
+    if not item:
+        return hwnd, app, title, "", "", "", None, False
+    name = str(_uia_prop(item, "Name")).strip()[:150]
+    role = str(_uia_prop(item, "ControlTypeName") or _uia_prop(item, "ControlType"))
+    auto_id = str(_uia_prop(item, "AutomationId")).strip()[:80]
+    password = bool(_uia_prop(item, "IsPassword", False))
+    rid = None
+    get_rid = getattr(item, "GetRuntimeId", None)
+    if callable(get_rid):
+        try:
+            raw = get_rid()
+            rid = tuple(raw) if raw else None
+        except (OSError, COMError, TypeError):
+            rid = None
+    return hwnd, app, title, name, role, auto_id, rid, password
+
+
 class Desktop:
     allowed_hosts = frozenset()
 
@@ -237,6 +263,7 @@ class Desktop:
         self.looked = time.monotonic()
         self.prefer = ""  # the last thing found; listed first in the next look
         self.lent = None  # the user's window while a keyboard step borrows focus
+        self._pending = None
 
     def grab(self):
         image = ImageGrab.grab(bbox=self.rect, all_screens=not self.main)
@@ -363,9 +390,57 @@ class Desktop:
         app, _ = safe_window(hwnd)
         return hwnd, app
 
+    def _point_info(self, xy):
+        if not inside(self.rect, *xy):
+            raise Changed("That point is off the screen.")
+        hwnd = win.user.GetAncestor(win.gui.WindowFromPoint(xy), 2)
+        app, title = safe_window(hwnd)
+        try:
+            item = win.auto.ControlFromPoint(*xy)
+        except (OSError, COMError):
+            item = None
+        return _control_info(item, hwnd, app, title)
+
+    def _focused_info(self):
+        hwnd, app = self.foreground()
+        try:
+            title = win.gui.GetWindowText(hwnd).strip()
+        except (win.gui.error, TypeError):
+            title = ""
+        try:
+            item = win.auto.GetFocusedControl()
+        except (OSError, COMError):
+            item = None
+        return _control_info(item, hwnd, app, title)
+
+    def _verify_point(self, view, act, expected, pending):
+        cur = tuple(self._point_info(view.position(p)) for p in (act.point, act.end) if p)
+        if pending is not None:
+            if cur != pending:
+                raise Changed("The target changed before clicking. Look again.")
+        elif expected:
+            label = " → ".join(info[3][:120] for info in cur)
+            if label != expected:
+                raise Changed("The target changed before clicking. Look again.")
+
+    def _verify_focus(self, act, expected, pending):
+        info = self._focused_info()
+        if act.verb == "type":
+            if info[7]:
+                raise RuntimeError("That's a password field. The user must type it themselves.")
+            if info[1] == "explorer.exe" and "search" not in info[3].casefold():
+                raise RuntimeError("Typing into Explorer's address bar is disabled. Use open or click instead.")
+        if pending is not None:
+            if info != pending:
+                raise Changed("Focus changed before keyboard input. Look again.")
+        elif expected and info[3] != expected:
+            raise Changed("Focus changed before keyboard input. Look again.")
+        return info
+
     def identify(self, view, act, stop):
         """Name what the action will touch. Raise if it must not happen."""
         check(stop)
+        self._pending = None
         if act.verb == "switch":
             item = view.windows.get(act.number)
             if not item or not win.gui.IsWindow(item.hwnd):
@@ -381,37 +456,24 @@ class Desktop:
                 raise RuntimeError("No exact match in installed apps.")
             return "Start menu: " + entry[0]
         if act.point:
-            labels = []
-            for point in (act.point, act.end):
-                if not point:
-                    continue
-                xy = view.position(point)
-                if not inside(self.rect, *xy):
-                    raise Changed("That point is off the screen.")
-                safe_window(win.user.GetAncestor(win.gui.WindowFromPoint(xy), 2))
-                try:
-                    item = win.auto.ControlFromPoint(*xy)
-                    labels.append(item.Name.strip()[:120] if item else "")
-                except (OSError, COMError):
-                    labels.append("")
-            return " → ".join(labels)
+            infos = tuple(self._point_info(view.position(p)) for p in (act.point, act.end) if p)
+            self._pending = (act, infos)
+            return " → ".join(info[3][:120] for info in infos)
         self.borrow(stop)
         self.front(stop)
-        _hwnd, app = self.foreground()
         if act.verb == "go":
+            _hwnd, app = self.foreground()
             if app not in BROWSERS:
                 raise RuntimeError("No browser is in front. Open or switch to one first.")
             return "Address bar"
-        try:
-            item = win.auto.GetFocusedControl()
-        except (OSError, COMError):
-            item = None
-        if item and item.IsPassword and act.verb == "type":
-            raise RuntimeError("That's a password field. The user must type it themselves.")
-        name = item.Name.strip()[:150] if item else ""
-        if act.verb == "type" and app == "explorer.exe" and "search" not in name.casefold():
-            raise RuntimeError("Typing into Explorer's address bar is disabled. Use open or click instead.")
-        return name
+        info = self._focused_info()
+        if act.verb == "type":
+            if info[7]:
+                raise RuntimeError("That's a password field. The user must type it themselves.")
+            if info[1] == "explorer.exe" and "search" not in info[3].casefold():
+                raise RuntimeError("Typing into Explorer's address bar is disabled. Use open or click instead.")
+        self._pending = (act, info)
+        return info[3]
 
     def release(self, stop):
         # Wait briefly for the user to let go of modifiers/buttons (e.g. the
@@ -432,6 +494,9 @@ class Desktop:
 
     def _execute(self, view, act, expected, stop):
         check(stop)
+        saved = getattr(self, "_pending", None)
+        self._pending = None
+        pending = saved[1] if saved and saved[0] == act else None
         self.release(stop)
         if act.verb == "switch":
             item = view.windows[act.number]
@@ -491,16 +556,18 @@ class Desktop:
             press("enter")
             return ""
         if act.verb == "type":
-            type_line(act.text, stop, win.gui.GetForegroundWindow())
+            info = self._verify_focus(act, expected, pending)
+            type_line(act.text, stop, info[0])
             return ""
         if act.verb == "key":
-            self.foreground()
+            self._verify_focus(act, expected, pending)
             press(act.text)
             if act.text in ("ctrl+t", "ctrl+l", "ctrl+n", "ctrl+shift+n", "ctrl+k", "ctrl+f", "alt+d", "f6"):
                 stop.wait(0.15)
             return ""
         if act.verb == "keys":
-            hwnd, _ = self.foreground()
+            info = self._verify_focus(act, expected, pending)
+            hwnd = info[0]
             combos = act.text.split()
             for i, combo in enumerate(combos):
                 check(stop)
@@ -508,14 +575,20 @@ class Desktop:
                     raise Changed(f"You used the mouse or keyboard after {i} of {len(combos)} keys, so I paused.")
                 if win.gui.GetForegroundWindow() != hwnd:
                     raise RuntimeError(f"Focus moved after {i} of {len(combos)} keys, so I stopped.")
+                if i > 0 and combo in ("enter", "ctrl+enter") and self._focused_info() != info:
+                    raise Changed("Focus moved before submitting. Look again.")
                 press(combo)
                 if act.number and i < len(combos) - 1:
                     stop.wait(act.number / 1000)
             return ""
+        if act.element is not None and not elements.still_valid(act.element, view.hwnd):
+            raise Changed(f"Control #{act.element.id} moved or closed.")
         if act.verb == "click" and act.element is not None:
             note = self.press(view, act.element)
             if note:
                 return note
+        if act.verb in ("click", "double", "right", "drag"):
+            self._verify_point(view, act, expected, pending)
         xy = view.position(act.point)
         glide(xy, stop)
         if act.verb == "move":

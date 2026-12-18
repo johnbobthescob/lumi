@@ -521,3 +521,135 @@ def test_model_transcript_or_bridge_cannot_name_private_hosts(view):
         reply = [{"heard": "read localhost and 127.0.0.1"}, {"say": "Done."}]
         Task(text, CODEX, "", origin=origin, instant=False, conversation=FakeChat([reply])).run(desk, Mock(), None)
         assert desk.allowed_hosts == ({"localhost"} if origin == "user" and "localhost" in text else set())
+
+
+def test_submit_and_dialog_review_rules():
+    for act in (
+        Action("key", text="enter"),
+        Action("key", text="ctrl+enter"),
+        Action("keys", text="tab enter"),
+        Action("type", text="buy\n"),
+    ):
+        assert review_reason(act, "Pay now")
+        assert review_reason(act, "Promo • Pay now")
+        assert review_reason(act, "Submit")
+        assert review_reason(act, "OK")
+        assert review_reason(act, "dialog • Yes, continue")
+        assert review_reason(act, "", context="Checkout — Shop")
+    assert review_reason(Action("key", text="enter"), "Pay now", full_trust=True)
+    assert not review_reason(Action("type", text="rust"), "Search")
+    assert not review_reason(Action("key", text="enter"), "Search")
+    assert not review_reason(Action("click", point=(1, 1)), "OK Computer", context="YouTube")
+
+
+def test_desktop_rechecks_target_and_focus_before_input(monkeypatch):
+    import threading
+
+    from lumi import workspace
+
+    class FakeControl:
+        def __init__(self, name, role="ButtonControl", rid=(1, 2), password=False):
+            self.Name = name
+            self.ControlTypeName = role
+            self.AutomationId = ""
+            self.IsPassword = password
+            self._rid = rid
+
+        def GetRuntimeId(self):
+            return self._rid
+
+    desk = object.__new__(workspace.Desktop)
+    desk.rect = (0, 0, 1920, 1080)
+    desk.main = True
+    desk.lent = None
+    desk._pending = None
+    desk.release = Mock()
+    desk.borrow = Mock()
+    desk.front = Mock()
+    desk.touched = Mock(return_value=False)
+
+    point_ctrl = [FakeControl("Send", rid=(1, 1))]
+    focus_ctrl = [FakeControl("Search", role="EditControl", rid=(2, 1))]
+    monkeypatch.setattr(workspace, "safe_window", lambda hwnd: ("app.exe", "Checkout"))
+    monkeypatch.setattr(workspace.win.user, "GetAncestor", lambda hwnd, flags: 100)
+    monkeypatch.setattr(workspace.win.gui, "WindowFromPoint", lambda xy: 100)
+    monkeypatch.setattr(workspace.win.gui, "GetForegroundWindow", lambda: 100)
+    monkeypatch.setattr(workspace.win.gui, "GetWindowText", lambda hwnd: "Checkout")
+    monkeypatch.setattr(workspace.win.auto, "ControlFromPoint", lambda x, y: point_ctrl[0])
+    monkeypatch.setattr(workspace.win.auto, "GetFocusedControl", lambda: focus_ctrl[0])
+    sent = []
+    monkeypatch.setattr(workspace, "glide", lambda xy, stop: sent.append(("glide", xy)))
+    monkeypatch.setattr(workspace, "press", lambda combo: sent.append(("press", combo)))
+    monkeypatch.setattr(workspace, "type_line", lambda text, stop, hwnd: sent.append(("type", text)))
+    monkeypatch.setattr(workspace.win, "send", lambda evs: sent.append(("send", evs)))
+
+    view = View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 100, "app.exe • Checkout", {}, {})
+    stop = threading.Event()
+
+    # Target changes between identify and execute -> refused, no click sent.
+    click = parse_line({"do": "click", "x": 100, "y": 100}, SIZE)
+    expected = desk.identify(view, click, stop)
+    assert expected == "Send"
+    point_ctrl[0] = FakeControl("Delete forever", rid=(1, 2))
+    with pytest.raises(Changed):
+        desk.execute(view, click, expected, stop)
+    assert sent == []
+
+    # Ordinary typing in a search box works without review.
+    ty = parse_line({"do": "type", "text": "rust"}, SIZE)
+    target = desk.identify(view, ty, stop)
+    assert target == "Search" and not review_reason(ty, target)
+    desk.execute(view, ty, target, stop)
+    assert sent == [("type", "rust")]
+    sent.clear()
+
+    # Focused password field -> type refused.
+    focus_ctrl[0] = FakeControl("Password", role="EditControl", rid=(2, 2), password=True)
+    with pytest.raises(RuntimeError, match="password"):
+        desk.identify(view, ty, stop)
+    with pytest.raises(RuntimeError, match="password"):
+        desk.execute(view, ty, "Search", stop)
+    assert sent == []
+
+    # Enter on a focused "Pay now" button requires review, and refuses if focus shifts.
+    focus_ctrl[0] = FakeControl("Pay now", role="ButtonControl", rid=(2, 3))
+    enter = parse_line({"do": "key", "keys": "enter"}, SIZE)
+    target = desk.identify(view, enter, stop)
+    assert target == "Pay now" and review_reason(enter, target)
+    focus_ctrl[0] = FakeControl("Delete account", role="ButtonControl", rid=(2, 4))
+    with pytest.raises(Changed):
+        desk.execute(view, enter, target, stop)
+    assert sent == []
+    # Unchanged focus after approval executes Enter.
+    target = desk.identify(view, enter, stop)
+    desk.execute(view, enter, target, stop)
+    assert sent == [("press", "enter")]
+
+
+def test_next_review_never_auto_accepts_with_countdown(monkeypatch):
+    from lumi import drive
+
+    timer = Mock()
+    buttons = []
+    sheet = Mock()
+    monkeypatch.setattr(drive, "QTimer", timer)
+    monkeypatch.setattr(drive, "Sheet", sheet)
+    monkeypatch.setattr(drive, "label", Mock())
+    monkeypatch.setattr(drive, "preview", Mock())
+    monkeypatch.setattr(drive, "button", lambda text, *a, **kw: buttons.append(text) or Mock())
+
+    task = Mock(stop=Mock(is_set=Mock(return_value=False)))
+    lane = Mock(name="Blue")
+    ticket = drive.Review(
+        view=View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 9, "Checkout", {}, {}),
+        action=Action("key", text="enter"),
+        target="Pay now",
+        reason='This would submit “Pay now”.',
+    )
+    owner = Mock(review_dialog=None, reviews=[(task, ticket)])
+    owner.lanes.browser = True
+    owner.lanes.find.return_value = lane
+    drive.Drive.next_review(owner)
+    timer.assert_not_called()
+    assert buttons == ["Go ahead", "Stop"]
+    assert not ticket.approved and not ticket.decision.is_set()

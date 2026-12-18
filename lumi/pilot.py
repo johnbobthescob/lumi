@@ -36,10 +36,16 @@ CALM_KEYS = {"shift", "ctrl+a", "ctrl+c", "home", "end", "left", "right", "backs
 POINTS = {"move", "click", "double", "right", "drag", "scroll"}
 # Only things that are hard to undo. Ordinary clicks never prompt.
 RISK = re.compile(
-    r"\b(send|post|publish|tweet|reply all|pay|pay now|place order|checkout|check out|buy|buy now|purchase|transfer|donate|subscribe|delete|delete forever|permanently|empty (recycle )?bin|uninstall|factory reset|sign out|log out|remove account|confirm purchase)\b",
+    r"\b(send|post|publish|tweet|reply all|pay|pay now|place order|checkout|check out|buy|buy now|purchase|transfer|donate|subscribe|submit|confirm|approve|run|install|delete|delete forever|permanently|empty (recycle )?bin|uninstall|factory reset|sign out|log out|remove account|confirm purchase)\b",
     re.IGNORECASE,
 )
-# Never on a countdown: money and permanent loss always wait for an explicit OK.
+DIALOG_CONFIRM = re.compile(r"(?:^|•\s*)(?:ok|yes)(?:\s*•|$)", re.IGNORECASE)
+DIALOG_WORD = re.compile(r"\b(?:ok|yes)\b", re.IGNORECASE)
+SENSITIVE_CONTEXT = re.compile(
+    r"\b(dialog|checkout|check out|payment|billing|pay|order|purchase|transfer|bank|wallet|account|delete|remove|uninstall|confirm|approve|security|settings)\b",
+    re.IGNORECASE,
+)
+# Money and permanent loss always wait for an explicit OK, even in Full Trust.
 HARD_RISK = re.compile(
     r"\b(pay|pay now|place order|checkout|check out|buy|buy now|purchase|transfer|donate|subscribe|confirm purchase|delete forever|permanently|empty (recycle )?bin|uninstall|factory reset|remove account)\b",
     re.IGNORECASE,
@@ -474,7 +480,22 @@ class Scanner:
                 self.buf = [ch]
 
 
-def review_reason(action, control, *, full_trust=False):
+def submitting(action):
+    """True when keyboard input can submit a form, dialog or focused control."""
+    if action.verb == "type":
+        return "\n" in action.text or "\r" in action.text
+    if action.verb in ("key", "keys"):
+        return bool({"enter", "ctrl+enter"} & set(action.text.split()))
+    return False
+
+
+def _confirm_word(label, context=""):
+    if DIALOG_CONFIRM.search(label):
+        return True
+    return bool(("dialog" in label.casefold() or "dialog" in (context or "").casefold()) and DIALOG_WORD.search(label))
+
+
+def review_reason(action, control, *, full_trust=False, context=""):
     """Why an action needs the user's OK, or "" for none."""
     if action.verb in SERVICES:
         args = json.loads(action.message or "{}")
@@ -510,14 +531,20 @@ def review_reason(action, control, *, full_trust=False):
     if action.verb in ("move", "scroll", "wait", "switch"):
         return ""
     if full_trust:
-        # Personal Full Trust mode: skip soft countdowns, only pause on payments/permanent loss.
+        # Personal Full Trust mode: only pause on payments/permanent loss.
         if action.verb in ("key", "keys") and {"shift+delete", "ctrl+shift+delete"} & set(action.text.split()):
             return "This shortcut can permanently delete things."
         if HARD_RISK.search(control or "") or HARD_RISK.search(action.text or ""):
             return f"This looks like a “{(control or action.text)[:40]}” action."
         return ""
-    if action.verb in ("click", "double") and RISK.search(control or ""):
-        return f"This looks like a “{control[:40]}” button."
+    label = (control or "").strip()
+    if action.verb in ("click", "double") and (RISK.search(label) or _confirm_word(label, context)):
+        return f"This looks like a “{label[:40]}” button."
+    if submitting(action):
+        if RISK.search(label) or _confirm_word(label, context):
+            return f"This would submit “{label[:40]}”."
+        if label.casefold() == "dialog" or (not label and SENSITIVE_CONTEXT.search(context or "")):
+            return "This would submit an unlabeled control on a sensitive page."
     if action.verb in ("key", "keys") and {"shift+delete", "ctrl+shift+delete"} & set(action.text.split()):
         return "This shortcut can permanently delete things."
     return ""
@@ -591,7 +618,7 @@ class Task:
             raise RuntimeError("Another agent can only use Lumi’s browser.")
         local = act.verb in SERVICES or act.verb in ("wait", "remember", "checkin", "source", "recall", "setting")
         target = "" if local else desk.identify(view, act, self.stop)
-        reason = review_reason(act, target, full_trust=self.full_trust)
+        reason = review_reason(act, target, full_trust=self.full_trust, context=getattr(view, "title", ""))
         exact_note = act.verb == "remember" and literal and act.risk != "confirm"
         if reason and not exact_note and (review is None or review(view, act, target, reason) is not True):
             raise Stopped()
