@@ -4,11 +4,11 @@ from threading import Event
 import pytest
 from PIL import Image, ImageDraw
 
-from windfall import apps, session, voice
-from windfall import desktop as win
-from windfall.plan import BACKGROUND, DRIVE, GUIDE, decode
-from windfall.providers import CODEX, Stopped
-from windfall.session import Session
+from lumi import apps, session, voice
+from lumi import desktop as win
+from lumi.plan import BACKGROUND, DRIVE, GUIDE, decode
+from lumi.providers import CODEX, Stopped
+from lumi.session import Session
 
 
 def test_crop_only_sends_selected_pixels(monkeypatch):

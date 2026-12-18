@@ -15,7 +15,7 @@ dist/
 *.zip
 dist-next/
 native/*/target/
-windfall/bin/
+lumi/bin/
 dist-*/
 research/
 launch/

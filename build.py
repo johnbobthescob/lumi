@@ -9,29 +9,29 @@ from pathlib import Path
 import comtypes.client
 from PySide6.QtWidgets import QApplication
 
-from windfall.art import logo
+from lumi.art import logo
 
 if __name__ == "__main__":
     os.chdir(Path(__file__).parent)
-    dist = os.environ.get("WINDFALL_DIST", "dist")  # build beside a running copy if needed
+    dist = os.environ.get("LUMI_DIST", "dist")  # build beside a running copy if needed
     comtypes.client.GetModule("UIAutomationCore.dll")
     native = []
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo.exe")
     if Path(cargo).exists():
-        Path("windfall/bin").mkdir(exist_ok=True)
+        Path("lumi/bin").mkdir(exist_ok=True)
         for kind in ("hooks", "fast"):
             crate = Path("native") / kind
             subprocess.run([cargo, "build", "--release", "--quiet"], cwd=crate, check=True)
-            dll = Path("windfall/bin") / f"windfall_{kind}.dll"
+            dll = Path("lumi/bin") / f"lumi_{kind}.dll"
             shutil.copyfile(crate / "target" / "release" / dll.name, dll)
-            native.extend(["--add-data", f"{dll};windfall/bin"])
+            native.extend(["--add-data", f"{dll};lumi/bin"])
     else:
         print("cargo not found: building with Python input hooks and image processing")
     subprocess.run([sys.executable, "-m", "pytest", "-q"], check=True)
     # A read-only copy of the source, so Lumi can answer questions about itself.
     source = Path("build/source")
     shutil.rmtree(source, ignore_errors=True)
-    for path in [*Path("windfall").rglob("*"), Path("README.md")]:
+    for path in [*Path("lumi").rglob("*"), Path("README.md")]:
         if path.is_file() and path.suffix in {".py", ".md", ".rs", ".toml", ".txt"} and "__pycache__" not in path.parts:
             (source / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, source / path)
@@ -59,7 +59,7 @@ if __name__ == "__main__":
             "--collect-binaries",
             "sherpa_onnx",
             "--add-data",
-            "windfall/freefall/LICENSE;windfall/freefall",
+            "lumi/freefall/LICENSE;lumi/freefall",
             "--add-data",
             f"{source};source",
             *native,

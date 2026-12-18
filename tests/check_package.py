@@ -4,7 +4,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from windfall.desktop import auto, gui, windows
+from lumi.desktop import auto, gui, windows
 
 
 def wait(fn, timeout=12):

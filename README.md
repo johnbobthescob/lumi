@@ -32,7 +32,7 @@ Press **Shift + Caps Lock**, say what you want (*"build me a snake game"*, *"gra
 - **Speaks back.** Fast on-device voice replies (Supertonic) that cut off automatically the moment you interrupt or give a new command.
 - **Works alongside you in parallel browser threads (Blue & Orange).** In **Its own browser** mode (the default), Lumi drives isolated Brave, Chrome, or Edge windows with its own cursor. If you select **Settings → Work in → Whole screen**, Lumi controls your real mouse and keyboard.
 - **Fast browser `extract` & batch `download` (no blind pixel-clicking).** Instead of burning dozens of screenshots clicking images or scrolling feeds one by one, Lumi can read page text, links, and image URLs straight from its browser tab and batch-download up to 25 public files into `Downloads\Lumi\` in seconds.
-- **Hands coding jobs to real coding agents.** Say *"build me a..."* and Lumi delegates to Codex or Claude Code in `%USERPROFILE%\Windfall Projects\<project>`, watches progress on its live coding-agent board, and opens the finished preview when it's ready.
+- **Hands coding jobs to real coding agents.** Say *"build me a..."* and Lumi delegates to Codex or Claude Code in `%USERPROFILE%\Lumi Projects\<project>`, watches progress on its live coding-agent board, and opens the finished preview when it's ready.
 - **Live coding-agent board & MCP server.** Connect Claude Code and Codex hooks so Lumi announces when a session finishes or needs your input, and expose Lumi as an MCP server (`start.py --mcp`) so your coding agents can hand browser work back to Lumi.
 - **Bring Your Own Soul (`SOUL.md` + `USER.md`).** Keep the open-source engine clean while giving *your* Lumi her own voice, personality, anti-patterns, and goals in a private, gitignored `personal/` folder (or `%APPDATA%\Lumi\`). Start from [`docs/SOUL.example.md`](docs/SOUL.example.md).
 - **Token-efficient by design.** Compact 1088px screenshots, aggressive thread refresh (`REFRESH_TURNS = 8`) so old screenshots don't snowball your quota, zero-screenshot fast path for casual chat, instant local commands (*"scroll down"*, *"next tab"*, *"open Spotify"*) with zero model call, and smart effort scaling when recovering from tough steps.
@@ -67,7 +67,7 @@ Or build a portable Windows executable (`dist\Lumi`):
 .\.venv\Scripts\python.exe build.py
 ```
 
-`build.py` also compiles the optional Rust accelerators in `native/hooks` and `native/fast` when [Rust](https://rustup.rs) is installed. Set `WINDFALL_PYTHON_HOOKS=1` or `WINDFALL_PYTHON_FAST=1` to force the pure-Python fallbacks.
+`build.py` also compiles the optional Rust accelerators in `native/hooks` and `native/fast` when [Rust](https://rustup.rs) is installed. Set `LUMI_PYTHON_HOOKS=1` or `LUMI_PYTHON_FAST=1` to force the pure-Python fallbacks.
 
 ---
 
@@ -113,7 +113,7 @@ Lumi separates the **open-source core** from your **private personality & goals*
   └─────────────────────────────────────────────────────────────────────┘
 ```
 
-Key modules in `windfall/` (internal package kept stable for compatibility):
+Key modules in `lumi/`:
 - **`pilot.py`** — streaming JSON action protocol, token-efficient loop, safety & trust checks
 - **`browser.py`**, **`ghost.py`**, **`lanes.py`** — isolated browser lanes (Blue & Orange), CDP `extract`, and parallel `download_urls`
 - **`codex.py`**, **`providers.py`** — ephemeral local `codex app-server` & Claude CLI drivers with 8-turn screenshot refresh and effort scaling
@@ -129,7 +129,7 @@ Key modules in `windfall/` (internal package kept stable for compatibility):
 
 - **Standard trust by default:** Refuses terminals, PowerShell, Registry, Task Manager, and credential prompts; pauses on risky actions; never types into password fields. Users can opt into **Full Trust** mode in Settings on their own machine (payments and permanent delete shortcuts still pause).
 - **SSRF-safe downloads:** Batch downloads accept public `http://` and `https://` URLs only (blocking loopback and private network IPs) and save only inside `~/Downloads/Lumi/`.
-- **Local-first speech & logs:** On-device speech never leaves your PC. Task logs (`%LOCALAPPDATA%\Windfall\windfall.log`) never store screenshots, audio, or typed text.
+- **Local-first speech & logs:** On-device speech never leaves your PC. Task logs (`%LOCALAPPDATA%\Lumi\lumi.log`) never store screenshots, audio, or typed text.
 - **No credential scraping:** Logins stay inside the official Codex / Claude CLIs. Local loopback API (`127.0.0.1` only) requires a random local token.
 - **Private soul:** `personal/` is gitignored so your personal `SOUL.md` and `USER.md` never leak into public commits.
 
@@ -145,4 +145,4 @@ Unit tests make no network calls and send no real mouse/keyboard input.
 
 ## License
 
-[MIT](LICENSE). Portions derived from Freefall keep their MIT notice in [`windfall/freefall/LICENSE`](windfall/freefall/LICENSE).
+[MIT](LICENSE). Portions derived from Freefall keep their MIT notice in [`lumi/freefall/LICENSE`](lumi/freefall/LICENSE).

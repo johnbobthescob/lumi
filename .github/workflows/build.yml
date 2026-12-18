@@ -23,7 +23,7 @@ jobs:
       - name: Install
         run: python -m pip install -r requirements-dev.txt
       - name: Lint
-        run: python -m ruff check --select F,I,E9 --exclude windfall/freefall windfall tests
+        run: python -m ruff check --select F,I,E9 --exclude lumi/freefall lumi tests
       - name: Test and build
         run: python build.py
       - name: Zip

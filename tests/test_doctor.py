@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from windfall import doctor as d
+from lumi import doctor as d
 
 
 @pytest.fixture(scope="module")
@@ -46,10 +46,10 @@ def test_only_version_and_read_only_status(monkeypatch, name):
 
 
 def test_native(monkeypatch, tmp_path):
-    dll = tmp_path / "windfall_hooks.dll"
+    dll = tmp_path / "lumi_hooks.dll"
     monkeypatch.setattr(d.native, "_candidates", lambda: [dll])
-    monkeypatch.delenv("WINDFALL_PYTHON_FAST", raising=False)
-    monkeypatch.setattr(d.fast, "_candidates", lambda: [dll.with_name("windfall_fast.dll")])
+    monkeypatch.delenv("LUMI_PYTHON_FAST", raising=False)
+    monkeypatch.setattr(d.fast, "_candidates", lambda: [dll.with_name("lumi_fast.dll")])
     load = Mock()
     monkeypatch.setattr(d.ctypes, "CDLL", load)
     assert d._library("hooks").status == "warn"
@@ -57,10 +57,10 @@ def test_native(monkeypatch, tmp_path):
     dll.touch()
     assert d._library("hooks").status == "ok"
     load.assert_called_once_with(str(dll.resolve()))
-    dll.with_name("windfall_fast.dll").touch()
-    load.return_value.wf_abi.return_value = d.fast.ABI + 1
+    dll.with_name("lumi_fast.dll").touch()
+    load.return_value.lumi_abi.return_value = d.fast.ABI + 1
     assert d._library("fast").status == "warn"
-    load.return_value.wf_abi.return_value = d.fast.ABI
+    load.return_value.lumi_abi.return_value = d.fast.ABI
     assert d._library("fast").status == "ok"
     load.side_effect = OSError
     assert d._library("fast").status == "warn"
@@ -83,14 +83,14 @@ def test_port_uses_browser_dynamic_binding(monkeypatch):
 
 
 def test_folder_repair_and_log_do_not_replace_files(tmp_path):
-    path = tmp_path / "Windfall/browser"
+    path = tmp_path / "Lumi/browser"
     missing = d._writable("Profile", path, folder=True)
     assert missing.status == "warn" and not path.exists()
     missing.fix()
     missing.fix()
     assert d._writable("Profile", path, folder=True).status == "ok"
     assert not list(path.iterdir())
-    log = path / "windfall.log"
+    log = path / "lumi.log"
     assert d._writable("Log", log, folder=False).status == "ok"
     assert not log.exists()
     log.write_bytes(b"keep")
@@ -220,7 +220,7 @@ def test_fixture_is_owned_and_removed_after_probe(app, monkeypatch):
 
 
 def test_browser_lookup_never_starts_browser(monkeypatch):
-    from windfall import browser
+    from lumi import browser
 
     launch = Mock(side_effect=AssertionError)
     monkeypatch.setattr(browser.Browser, "start", launch)
@@ -233,7 +233,7 @@ def test_browser_lookup_never_starts_browser(monkeypatch):
 
 @pytest.mark.parametrize("case", ["ok", "missing", "cancelled", "wrong value", "timeout"])
 def test_uia_scoped_to_marker(monkeypatch, case):
-    from windfall import elements
+    from lumi import elements
 
     clicked = threading.Event()
     invoke = Mock()

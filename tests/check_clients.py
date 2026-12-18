@@ -6,7 +6,7 @@ import time
 
 from PIL import Image, ImageDraw
 
-from windfall.providers import CLIENTS, CODEX, account, ask
+from lumi.providers import CLIENTS, CODEX, account, ask
 
 if __name__ == "__main__":
     card = Image.new("RGB", (480, 200), "white")

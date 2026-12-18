@@ -6,11 +6,11 @@ from unittest.mock import Mock
 import pytest
 from PIL import Image
 
-from windfall import config
-from windfall.browser import NOTE, BrowserDesk
-from windfall.drive import Drive
-from windfall.pilot import Task, context, parse_line
-from windfall.providers import CODEX
+from lumi import config
+from lumi.browser import NOTE, BrowserDesk
+from lumi.drive import Drive
+from lumi.pilot import Task, context, parse_line
+from lumi.providers import CODEX
 
 
 class FakeBrowser:
@@ -173,7 +173,7 @@ class SlowSocket:
 def test_a_busy_page_is_a_failed_step_not_a_dead_task():
     from websockets.exceptions import ConnectionClosedError
 
-    from windfall.browser import Browser
+    from lumi.browser import Browser
 
     b = Browser()
     b.ws = SlowSocket(TimeoutError("timed out"))

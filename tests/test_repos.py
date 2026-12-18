@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from windfall import repos
+from lumi import repos
 
 
 @pytest.fixture

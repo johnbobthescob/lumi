@@ -12,10 +12,10 @@ import sounddevice
 import webrtcvad
 from websockets.sync import client
 
-from windfall import apps, voice, wispr
-from windfall.plan import BACKGROUND, DRIVE, decode
-from windfall.providers import CODEX, Stopped
-from windfall.session import Session
+from lumi import apps, voice, wispr
+from lumi.plan import BACKGROUND, DRIVE, decode
+from lumi.providers import CODEX, Stopped
+from lumi.session import Session
 
 
 def test_launch_is_a_model_decision():

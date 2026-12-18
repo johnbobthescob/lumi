@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from windfall import routines as rt
+from lumi import routines as rt
 
 NOW = dt.datetime(2026, 12, 14, 9)  # Monday
 
@@ -148,7 +148,7 @@ def test_read_only_context_and_lessons():
 def test_compact(user):
     r = make()
     file = saved(r) / "memory.md"
-    old = "".join(f"- [Windfall] 2026-10-01 {i} {'界' * 30}\n" for i in range(160))
+    old = "".join(f"- [Lumi] 2026-10-01 {i} {'界' * 30}\n" for i in range(160))
     file.write_text(old + user + "\n\nMy last line", encoding="utf-8")
     rt.run(r, lambda _: '{"result":null,"lessons":["Recent"]}', {}, NOW)
     text = file.read_text(encoding="utf-8")
@@ -159,7 +159,7 @@ def test_compact(user):
         assert "Recent" in text and "2026-10-01 159 " in text
         assert file.stat().st_size <= 8192
     else:
-        assert "[Windfall]" not in text
+        assert "[Lumi]" not in text
 
 
 @pytest.mark.parametrize("reply", ["QUIET", '{"result":"QUIET"}', '{"result":null}', ""])
@@ -236,7 +236,7 @@ def test_claim_before_ask_and_failure():
 def test_memory_line_budget():
     r = make()
     file = saved(r) / "memory.md"
-    file.write_text("User\n" + "- [Windfall] 2026-12-01 tip\n" * 150)
+    file.write_text("User\n" + "- [Lumi] 2026-12-01 tip\n" * 150)
     rt.run(r, lambda _: '{"result":"ok","lessons":["New"]}', {}, NOW)
     lines = file.read_text().splitlines()
     assert len(lines) == 150 and lines[0] == "User" and lines[-1].endswith("New")

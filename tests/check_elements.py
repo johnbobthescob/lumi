@@ -8,8 +8,8 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from windfall import desktop as win
-from windfall.elements import snapshot, still_valid, table
+from lumi import desktop as win
+from lumi.elements import snapshot, still_valid, table
 
 
 def find(title):
@@ -44,9 +44,9 @@ def measure(label, hwnd):
 
 
 def practice():
-    title = "Windfall Practice " + uuid.uuid4().hex
+    title = "Lumi Practice " + uuid.uuid4().hex
     proc = subprocess.Popen(
-        [sys.executable, "-m", "windfall.practice"], env={**os.environ, "WINDFALL_PRACTICE_TITLE": title}
+        [sys.executable, "-m", "lumi.practice"], env={**os.environ, "LUMI_PRACTICE_TITLE": title}
     )
     try:
         hwnd = find(title)

@@ -1,4 +1,4 @@
-﻿from windfall.freefall.commands import (
+﻿from lumi.freefall.commands import (
     Command,
     LineParser,
     Rejected,

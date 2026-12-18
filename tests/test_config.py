@@ -6,11 +6,11 @@ import threading
 import pytest
 from PIL import Image
 
-from windfall import config, talk
-from windfall.overlay import SHORTCUTS
-from windfall.pilot import PROTOCOL, Task, parse_line
-from windfall.providers import CODEX
-from windfall.workspace import View, Window
+from lumi import config, talk
+from lumi.overlay import SHORTCUTS
+from lumi.pilot import PROTOCOL, Task, parse_line
+from lumi.providers import CODEX
+from lumi.workspace import View, Window
 
 SIZE = (960, 540)
 
@@ -165,7 +165,7 @@ class Owner:
 
 
 def answer(owner, key, value):
-    from windfall.drive import Drive
+    from lumi.drive import Drive
 
     reply, done = [], threading.Event()
     Drive.apply_setting(owner, key, value, (reply, done))

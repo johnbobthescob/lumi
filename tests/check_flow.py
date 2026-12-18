@@ -7,9 +7,9 @@ import time
 from PySide6.QtCore import QSettings
 from PySide6.QtTest import QTest
 
-from windfall.app import BACKGROUND, GUIDE, STYLE, QApplication, Window, logo, win
-from windfall.plan import DRIVE
-from windfall.providers import CLAUDE, CODEX
+from lumi.app import BACKGROUND, GUIDE, STYLE, QApplication, Window, logo, win
+from lumi.plan import DRIVE
+from lumi.providers import CLAUDE, CODEX
 
 app = QApplication([])
 app.setStyleSheet(STYLE)
@@ -73,7 +73,7 @@ try:
             w.client = provider
             w.consent.add((provider, t.hwnd, t.pid, t.title))
             run("What is the exact text of the added note? Answer in four words or less.")
-            assert "hello from windfall" in w.reply.toPlainText().lower()
+            assert "hello from lumi" in w.reply.toPlainText().lower()
             w.back()
         w.set_mode(DRIVE)
         w.consent.add((CODEX, t.hwnd, t.pid, t.title))

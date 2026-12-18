@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from windfall import config, extras, repos, tasks
+from lumi import config, extras, repos, tasks
 
 
 @pytest.fixture
@@ -23,11 +23,11 @@ def owner():
 
 
 def test_focused_repo_uses_whole_name(monkeypatch, tmp_path):
-    repo = tmp_path / "windfall"
+    repo = tmp_path / "lumi"
     monkeypatch.setattr(repos, "discover", lambda: [tmp_path / "win", repo])
-    monkeypatch.setattr(extras, "_foreground", lambda: ("editor.exe", "app.py - Windfall - Editor"))
+    monkeypatch.setattr(extras, "_foreground", lambda: ("editor.exe", "app.py - Lumi - Editor"))
     assert extras._focused_repo() == repo
-    monkeypatch.setattr(extras, "_foreground", lambda: ("editor.exe", "Windfalls"))
+    monkeypatch.setattr(extras, "_foreground", lambda: ("editor.exe", "Lumis"))
     assert extras._focused_repo() is None
 
 

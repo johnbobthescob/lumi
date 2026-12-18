@@ -3,7 +3,7 @@
 import threading
 import time
 
-from windfall.codex import Conversation
+from lumi.codex import Conversation
 
 conv = Conversation("gpt-6.1-terra")
 stop = threading.Event()

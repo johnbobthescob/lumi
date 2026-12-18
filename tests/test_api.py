@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from windfall import api
+from lumi import api
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def test_local_token_and_restart(server):
     assert server.server.server_address == ("127.0.0.1", server.port)
     assert server.thread.daemon
     saved = api.settings()
-    assert api.header_path().read_text() == f"X-Windfall-Token: {saved['token']}\n"
+    assert api.header_path().read_text() == f"X-Lumi-Token: {saved['token']}\n"
     assert fetch(server)[0] == 401
     assert fetch(server, **{api.HEADER: "oops"})[0] == 401
     server.stop()

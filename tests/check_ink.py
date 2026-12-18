@@ -11,7 +11,7 @@ from PySide6.QtCore import QRect
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from windfall.ink import Ink, InkBridge
+from lumi.ink import Ink, InkBridge
 
 
 def worker_call(fn, *args):
@@ -27,7 +27,7 @@ def main():
     scale = screen.devicePixelRatio()
     ink = Ink()
     bridge = InkBridge(ink)
-    folder = Path(tempfile.mkdtemp(prefix="windfall-ink-"))
+    folder = Path(tempfile.mkdtemp(prefix="lumi-ink-"))
     area = QRect(0, 0, 660, 340)
     area.moveCenter(screen.geometry().center())
 

@@ -12,13 +12,13 @@ import sys
 import time
 import uuid
 
-from windfall import desktop as win
-from windfall.pilot import Task
-from windfall.providers import CODEX
-from windfall.workspace import Desktop
+from lumi import desktop as win
+from lumi.pilot import Task
+from lumi.providers import CODEX
+from lumi.workspace import Desktop
 
-title = "Windfall Practice · " + uuid.uuid4().hex[:6]
-proc = subprocess.Popen([sys.executable, "-m", "windfall.practice"], env={**os.environ, "WINDFALL_PRACTICE_TITLE": title})
+title = "Lumi Practice · " + uuid.uuid4().hex[:6]
+proc = subprocess.Popen([sys.executable, "-m", "lumi.practice"], env={**os.environ, "LUMI_PRACTICE_TITLE": title})
 pad = None
 for _ in range(80):
     pad = next((t for t in win.windows() if t.title == title), None)

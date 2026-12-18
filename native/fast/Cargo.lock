@@ -42,6 +42,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
+name = "lumi_fast"
+version = "0.1.0"
+dependencies = [
+ "fast_image_resize",
+ "windows-sys",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -104,14 +112,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "windfall_fast"
-version = "0.1.0"
-dependencies = [
- "fast_image_resize",
- "windows-sys",
-]
 
 [[package]]
 name = "windows-sys"

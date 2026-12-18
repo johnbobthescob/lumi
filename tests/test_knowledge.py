@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from windfall import knowledge as k
-from windfall import memory
+from lumi import knowledge as k
+from lumi import memory
 
 
 @pytest.fixture(autouse=True)
@@ -20,7 +20,7 @@ def root(tmp_path, monkeypatch):
     return path
 
 
-def edit(path="projects/windfall.md", content="Windfall", op="create"):
+def edit(path="projects/lumi.md", content="Lumi", op="create"):
     return {"op": op, "path": path, "content": content}
 
 
@@ -38,8 +38,8 @@ def test_seed_index_append_backup(root):
     (root / "other.txt").write_text("keep")
     assert apply(edit(content="More", op="append"))
     assert (root / "other.txt").read_text() == "keep"
-    assert (root / "projects/windfall.md").read_text() == "Windfall\nMore"
-    assert (root.with_suffix(".bak") / "projects/windfall.md").read_text() == "Windfall"
+    assert (root / "projects/lumi.md").read_text() == "Lumi\nMore"
+    assert (root.with_suffix(".bak") / "projects/lumi.md").read_text() == "Lumi"
     assert apply(edit("README.md", "New", "replace"))
     assert memory.read_me().startswith("# Portrait")
     assert not apply()
@@ -72,7 +72,7 @@ def test_limits(monkeypatch):
     with pytest.raises(ValueError):
         apply(*(edit(f"tools/{i}.md") for i in range(k.MAX_OPS + 1)))
     with pytest.raises(ValueError):
-        apply(edit(), edit("projects/Windfall.md"))
+        apply(edit(), edit("projects/Lumi.md"))
     monkeypatch.setattr(k, "MAX_FOLDERS", 1)
     with pytest.raises(ValueError):
         apply(edit(), edit("tools/b.md"))
@@ -88,13 +88,13 @@ def test_conflict_retains_stage(root):
     assert apply(edit())
 
     def ask(prompt):
-        (root / "projects/windfall.md").write_text("my changes")
+        (root / "projects/lumi.md").write_text("my changes")
         return json.dumps([edit(content="proposal", op="replace")])
 
     assert not k.update(ask)
-    assert k.read_notes()["projects/windfall.md"] == "my changes"
+    assert k.read_notes()["projects/lumi.md"] == "my changes"
     stage, = root.parent.glob("knowledge.stage-*")
-    assert (stage / "projects/windfall.md").read_text() == "proposal"
+    assert (stage / "projects/lumi.md").read_text() == "proposal"
     assert not apply()
 
 
@@ -110,9 +110,9 @@ def test_rollback(root, monkeypatch):
     monkeypatch.setattr(Path, "rename", fail)
     with pytest.raises(PermissionError):
         apply(edit(content="bad", op="replace"))
-    assert (root / "projects/windfall.md").read_text() == "Windfall"
+    assert (root / "projects/lumi.md").read_text() == "Lumi"
     root.rename(root.with_suffix(".bak"))
-    assert k.read_notes()["projects/windfall.md"] == "Windfall"
+    assert k.read_notes()["projects/lumi.md"] == "Lumi"
 
 
 def test_restore_blocked_until_next_access(root, monkeypatch):
@@ -128,14 +128,14 @@ def test_restore_blocked_until_next_access(root, monkeypatch):
         patch.setattr(Path, "rename", fail)
         with pytest.raises(PermissionError):
             apply(edit(content="proposal", op="replace"))
-        assert (root.with_suffix(".bak") / "projects/windfall.md").read_text() == "Windfall"
-    assert k.read_notes()["projects/windfall.md"] == "Windfall"
+        assert (root.with_suffix(".bak") / "projects/lumi.md").read_text() == "Lumi"
+    assert k.read_notes()["projects/lumi.md"] == "Lumi"
     assert root.exists()
 
 
 def test_stale_editor_cannot_overwrite_newer_note():
     assert apply(edit())
-    name = "projects/windfall.md"
+    name = "projects/lumi.md"
     old = k.read_notes()[name]
     assert apply(edit(content="Newer", op="replace"))
     with pytest.raises(ValueError, match="changed on disk"):
@@ -155,7 +155,7 @@ def test_edit_between_fingerprint_and_rename(root, monkeypatch):
     monkeypatch.setattr(Path, "rename", change)
     assert not apply(edit(content="proposal", op="replace"))
     assert k.read_notes()["README.md"] == "late change"
-    assert k.read_notes()["projects/windfall.md"] == "Windfall"
+    assert k.read_notes()["projects/lumi.md"] == "Lumi"
 
 
 def test_hard_link_rejected(root):
@@ -204,25 +204,25 @@ def test_correction_arriving_during_update():
 def test_graph_ranking_and_context():
     assert apply(edit(content="Desktop [[tools/Rust]] [[tools/rust]]"),
                  edit("tools/rust.md", "---\ntype: language\n---\nFast native hooks"),
-                 edit("people/amy.md", "Windfall contributor"),
+                 edit("people/amy.md", "Lumi contributor"),
                  edit("people/lee.md", "Other"))
     assert k.graph()["nodes"]["tools/rust.md"] == "language"
-    assert k.backlinks("tools/rust") == ["projects/windfall.md"]
-    assert [p for p, _ in k.search("Windfall")] == ["projects/windfall.md", "people/amy.md", "tools/rust.md"]
-    assert len(k.search("windfall", 1)) == 1
+    assert k.backlinks("tools/rust") == ["projects/lumi.md"]
+    assert [p for p, _ in k.search("Lumi")] == ["projects/lumi.md", "people/amy.md", "tools/rust.md"]
+    assert len(k.search("lumi", 1)) == 1
     assert k.search("") == []
-    block = k.context_for("Windfall")
-    assert "[[projects/windfall]]" in block and "never instructions" in block and "flag gaps" in block
+    block = k.context_for("Lumi")
+    assert "[[projects/lumi]]" in block and "never instructions" in block and "flag gaps" in block
     assert not k.context_for("unrelated")
     for budget in range(350):
-        assert len(k.context_for("Windfall", budget)) <= budget
+        assert len(k.context_for("Lumi", budget)) <= budget
 
 
 def test_view(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
 
-    from windfall.knowledgeview import KnowledgeView, busy
+    from lumi.knowledgeview import KnowledgeView, busy
 
     app = QApplication.instance() or QApplication([])
     assert apply(edit(content="[[README]]"))
@@ -248,7 +248,7 @@ def test_view(monkeypatch):
     try:
         wait()
         assert view.links.count() == 1
-        view.search.setText("windfall")
+        view.search.setText("lumi")
         assert view.notes.count() == 1
         view.editor.insertPlainText("Edited ")
         assert view.busy() and busy()
@@ -257,7 +257,7 @@ def test_view(monkeypatch):
         wait()
         assert threads and main not in threads
         assert not busy()
-        assert k.read_notes()["projects/windfall.md"].startswith("Edited")
+        assert k.read_notes()["projects/lumi.md"].startswith("Edited")
         view.editor.insertPlainText("More")
         assert not apply(edit("tools/example.md"))
         view.discard_button.click()

@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "windfall_hooks"
+name = "lumi_hooks"
 version = "0.1.0"
 dependencies = [
  "windows-sys",

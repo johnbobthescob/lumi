@@ -6,14 +6,14 @@ import time
 
 from PIL import Image, ImageDraw
 
-from windfall.codex import Conversation
-from windfall.pilot import PROTOCOL
-from windfall.providers import Stopped
+from lumi.codex import Conversation
+from lumi.pilot import PROTOCOL
+from lumi.providers import Stopped
 
 img = Image.new("RGB", (1440, 810), "#dfe6ee")
 d = ImageDraw.Draw(img)
 d.rectangle((450, 220, 990, 570), fill="white", outline="#999")
-d.text((470, 232), "Windfall Practice", fill="black")
+d.text((470, 232), "Lumi Practice", fill="black")
 d.rectangle((480, 300, 960, 338), outline="#777")
 d.rectangle((480, 360, 615, 398), fill="#184dcf")
 d.text((515, 373), "Add note", fill="white")
@@ -25,7 +25,7 @@ c.ready.wait(60)
 assert not c.start_error, c.start_error
 print(f"warm-up (runs while you talk): {time.perf_counter() - t:.2f}s")
 
-req = 'New request from the user: "Type River 792 in the note field and add it"\nScreenshot is 1440x810. Foreground window: "python.exe • Windfall Practice"\nOpen windows (for switch): {"1": "Windfall Practice"}'
+req = 'New request from the user: "Type River 792 in the note field and add it"\nScreenshot is 1440x810. Foreground window: "python.exe • Lumi Practice"\nOpen windows (for switch): {"1": "Lumi Practice"}'
 first = []
 t = time.perf_counter()
 out = c.ask(req, img, threading.Event(), on_text=lambda x: first.append(time.perf_counter() - t))

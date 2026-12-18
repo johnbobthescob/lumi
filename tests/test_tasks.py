@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from windfall import tasks
+from lumi import tasks
 
 NOW = dt.datetime(2026, 12, 31, 23)
 

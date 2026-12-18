@@ -7,15 +7,15 @@ import threading
 import time
 import uuid
 
-from windfall.desktop import auto, execute, observe, windows
-from windfall.plan import BACKGROUND, decode, local_request
+from lumi.desktop import auto, execute, observe, windows
+from lumi.plan import BACKGROUND, decode, local_request
 
 
 def check():
     stop = threading.Event()
-    title = "Windfall Practice " + uuid.uuid4().hex
+    title = "Lumi Practice " + uuid.uuid4().hex
     p = subprocess.Popen(
-        [sys.executable, "-m", "windfall.practice"], env={**os.environ, "WINDFALL_PRACTICE_TITLE": title}
+        [sys.executable, "-m", "lumi.practice"], env={**os.environ, "LUMI_PRACTICE_TITLE": title}
     )
     try:
         for _ in range(60):

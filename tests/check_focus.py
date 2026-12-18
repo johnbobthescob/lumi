@@ -1,4 +1,4 @@
-"""Live check: a Windfall window reclaims focus from another app, as the Flow bridge needs between turns."""
+"""Live check: a Lumi window reclaims focus from another app, as the Flow bridge needs between turns."""
 
 import os
 import subprocess
@@ -10,8 +10,8 @@ import uuid
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLineEdit
 
-from windfall import desktop as win
-from windfall.wispr import claim_focus
+from lumi import desktop as win
+from lumi.wispr import claim_focus
 
 app = QApplication([])
 pill = QLineEdit()
@@ -19,8 +19,8 @@ pill.setWindowTitle("Focus probe")
 pill.setWindowFlag(Qt.WindowStaysOnTopHint)
 pill.setAttribute(Qt.WA_ShowWithoutActivating)  # like the pill after a desktop task
 pill.show()
-title = "Windfall Practice · " + uuid.uuid4().hex[:6]
-proc = subprocess.Popen([sys.executable, "-m", "windfall.practice"], env={**os.environ, "WINDFALL_PRACTICE_TITLE": title})
+title = "Lumi Practice · " + uuid.uuid4().hex[:6]
+proc = subprocess.Popen([sys.executable, "-m", "lumi.practice"], env={**os.environ, "LUMI_PRACTICE_TITLE": title})
 try:
     pad = None
     for _ in range(80):

@@ -9,13 +9,13 @@ from unittest.mock import patch
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QPushButton
 
-from windfall import desktop as win
-from windfall import drive
-from windfall.app import STYLE, Window
-from windfall.config import SCREEN_MODE
-from windfall.providers import CODEX
-from windfall.wispr import FLOW, FlowTurn
-from windfall.workspace import Desktop
+from lumi import desktop as win
+from lumi import drive
+from lumi.app import STYLE, Window
+from lumi.config import SCREEN_MODE
+from lumi.providers import CODEX
+from lumi.wispr import FLOW, FlowTurn
+from lumi.workspace import Desktop
 
 app = QApplication([])
 app.setStyleSheet(STYLE)

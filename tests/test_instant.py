@@ -3,13 +3,13 @@
 import pytest
 from PIL import Image
 
-from windfall.apps import app_name
-from windfall.instant import match
-from windfall.lanes import is_stop
-from windfall.launcher import find
-from windfall.pilot import Task
-from windfall.providers import CODEX
-from windfall.workspace import View
+from lumi.apps import app_name
+from lumi.instant import match
+from lumi.lanes import is_stop
+from lumi.launcher import find
+from lumi.pilot import Task
+from lumi.providers import CODEX
+from lumi.workspace import View
 
 APPS = [("Spotify", "Spotify.exe"), ("Calculator", "Microsoft.WindowsCalculator!App"),
         ("Word", "Microsoft.Office.WINWORD.EXE.15"), ("WordPad", "wordpad"),
@@ -29,7 +29,7 @@ def said(text, view, pointer=None, app="", now=100.0):
     return match(text, view, lookup, pointer=pointer, app=app, now=now)
 
 
-@pytest.mark.parametrize("name", ["Lumi", "Windfall"])
+@pytest.mark.parametrize("name", ["Lumi", "lUmI"])
 def test_assistant_names(name):
     assert app_name(f"Hey {name}, open Brave") == "brave"
     assert is_stop(f"Stop, {name}.")
@@ -40,7 +40,7 @@ def test_assistant_names(name):
     [
         ("Scroll down.", {"do": "scroll", "x": 480, "y": 270, "amount": -5}),
         ("scroll up a lot", {"do": "scroll", "x": 480, "y": 270, "amount": 12}),
-        ("Hey Windfall, can you scroll down three for me?", {"do": "scroll", "x": 480, "y": 270, "amount": -3}),
+        ("Hey Lumi, can you scroll down three for me?", {"do": "scroll", "x": 480, "y": 270, "amount": -3}),
         ("Next tab.", {"do": "key", "keys": "ctrl+tab"}),
         ("Please go back", {"do": "key", "keys": "alt+left"}),
         ("Zoom in", {"do": "key", "keys": "ctrl+="}),

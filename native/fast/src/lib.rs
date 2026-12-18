@@ -1,6 +1,6 @@
-//! C ABI for windfall.fast. No shared or retained frame state. Input buffers
+//! C ABI for lumi.fast. No shared or retained frame state. Input buffers
 //! must be readable and immutable for the duration of a call. A returned
-//! Buffer (null ptr = failure) must be passed once to wf_free.
+//! Buffer (null ptr = failure) must be passed once to lumi_free.
 //!
 //! JPEG encoding is deliberately absent: measured on this CPU, Pillow's
 //! libjpeg-turbo encodes a 1440x810 frame in ~3.5 ms and a pure-Rust encoder
@@ -49,14 +49,14 @@ fn output(f: impl FnOnce() -> Option<Vec<u8>> + std::panic::UnwindSafe) -> Buffe
 }
 
 #[no_mangle]
-pub extern "C" fn wf_abi() -> u32 {
+pub extern "C" fn lumi_abi() -> u32 {
     ABI
 }
 
 /// # Safety
 /// Pass an unmodified returned Buffer once, after finishing all reads.
 #[no_mangle]
-pub unsafe extern "C" fn wf_free(buf: Buffer) {
+pub unsafe extern "C" fn lumi_free(buf: Buffer) {
     if !buf.ptr.is_null() {
         drop(Box::from_raw(slice_from_raw_parts_mut(buf.ptr, buf.len)));
     }
@@ -136,14 +136,14 @@ fn capture(source: Source, w: u32, h: u32, dw: u32, dh: u32) -> Buffer {
 /// downscale to dw x dh and return packed RGB (dw*dh*3). Never reads the
 /// screen: a failed PrintWindow returns null.
 #[no_mangle]
-pub extern "C" fn wf_window(hwnd: HWND, w: u32, h: u32, dw: u32, dh: u32) -> Buffer {
+pub extern "C" fn lumi_window(hwnd: HWND, w: u32, h: u32, dw: u32, dh: u32) -> Buffer {
     capture(Source::Window(hwnd), w, h, dw, dh)
 }
 
 /// BitBlt the w x h screen rectangle at (x, y) (virtual-screen coordinates),
 /// downscale to dw x dh and return packed RGB.
 #[no_mangle]
-pub extern "C" fn wf_screen(x: i32, y: i32, w: u32, h: u32, dw: u32, dh: u32) -> Buffer {
+pub extern "C" fn lumi_screen(x: i32, y: i32, w: u32, h: u32, dw: u32, dh: u32) -> Buffer {
     capture(Source::Screen(x, y), w, h, dw, dh)
 }
 
@@ -151,7 +151,7 @@ pub extern "C" fn wf_screen(x: i32, y: i32, w: u32, h: u32, dw: u32, dh: u32) ->
 /// src must point to len contiguous RGBX bytes (w*h*4), kept alive until return.
 /// Returns packed RGB (dw*dh*3).
 #[no_mangle]
-pub unsafe extern "C" fn wf_resize(
+pub unsafe extern "C" fn lumi_resize(
     src: *const u8,
     len: usize,
     w: u32,
@@ -171,7 +171,7 @@ pub unsafe extern "C" fn wf_resize(
 /// src must point to len contiguous RGBX bytes (w*h*4), kept alive until return.
 /// Returns dw*dh gray bytes equal to Pillow's convert("L").resize(.., BILINEAR).
 #[no_mangle]
-pub unsafe extern "C" fn wf_signature(
+pub unsafe extern "C" fn lumi_signature(
     src: *const u8,
     len: usize,
     w: u32,
@@ -204,7 +204,7 @@ pub unsafe extern "C" fn wf_signature(
 /// changed count followed by the half-open bounds (left, top, right, bottom)
 /// in signature coordinates. Returns 1 on success, 0 on bad input.
 #[no_mangle]
-pub unsafe extern "C" fn wf_changes(
+pub unsafe extern "C" fn lumi_changes(
     a: *const u8,
     b: *const u8,
     len: usize,
@@ -249,6 +249,6 @@ mod tests {
         let result = output(|| panic!("simulated processing failure"));
         assert!(result.ptr.is_null());
         assert_eq!(result.len, 0);
-        unsafe { wf_free(result) };
+        unsafe { lumi_free(result) };
     }
 }

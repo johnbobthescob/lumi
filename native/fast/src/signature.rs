@@ -32,7 +32,7 @@ fn gray(row: &[u8], out: &mut [u8]) {
     }
 }
 
-/// Horizontal pass first for the landscape reductions accepted by wf_signature.
+/// Horizontal pass first for the landscape reductions accepted by lumi_signature.
 pub fn signature(src: &[u8], w: usize, h: usize, width: usize, height: usize) -> Vec<u8> {
     let horizontal = kernels(w, width);
     let mut tmp = vec![0; width * h];

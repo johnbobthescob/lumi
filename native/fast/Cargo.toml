@@ -1,8 +1,8 @@
 [package]
-name = "windfall_fast"
+name = "lumi_fast"
 version = "0.1.0"
 edition = "2021"
-description = "Windfall window capture, fast downscale and visual change detection"
+description = "Lumi window capture, fast downscale and visual change detection"
 license = "MIT"
 
 [lib]

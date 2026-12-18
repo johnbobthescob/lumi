@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from windfall.codex import Conversation, Disconnected, TurnFailed
+from lumi.codex import Conversation, Disconnected, TurnFailed
 
 
 def conversation(outcomes):

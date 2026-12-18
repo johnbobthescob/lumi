@@ -4,10 +4,10 @@ import datetime as dt
 
 import pytest
 
-from windfall import heartbeat as hb
-from windfall import memory
-from windfall.config import resolve
-from windfall.pilot import parse_line
+from lumi import heartbeat as hb
+from lumi import memory
+from lumi.config import resolve
+from lumi.pilot import parse_line
 
 NOON = dt.datetime(2026, 12, 18, 12, 0)
 
@@ -61,7 +61,7 @@ def test_moment_gates():
     assert hb.moment(later, hb.SCHEDULED, 10, False, "code.exe", False, seen, state) == ""
     assert hb.moment(later, hb.OFF, 10, False, "code.exe", False, seen, state) == ""
     assert hb.moment(later, hb.HOURLY, 600, False, "code.exe", False, seen, state) == ""  # away
-    assert hb.moment(later, hb.HOURLY, 10, True, "code.exe", False, seen, state) == ""  # Windfall busy
+    assert hb.moment(later, hb.HOURLY, 10, True, "code.exe", False, seen, state) == ""  # Lumi busy
     assert hb.moment(later, hb.HOURLY, 10, False, "code.exe", True, seen, state) == ""  # fullscreen
     assert hb.moment(later, hb.HOURLY, 10, False, "zoom.exe • Zoom Meeting", False, seen, state) == ""
     night = dt.datetime(2026, 12, 18, 23, 30)
@@ -86,7 +86,7 @@ def test_scheduled_items_fire_once_even_in_quiet_hours():
 
 
 def test_prompt_has_memory_activity_and_past_check_ins():
-    memory.write_me("# About me\n\n- Building Windfall")
+    memory.write_me("# About me\n\n- Building Lumi")
     seen = hb.Activity()
     for minute in (0, 5, 10):
         seen.add(NOON + dt.timedelta(minutes=minute), "blender.exe • donut.blend")
@@ -94,7 +94,7 @@ def test_prompt_has_memory_activity_and_past_check_ins():
     hb.checked(NOON, [], "Nice donut so far.")
     prompt, due = hb.prompt(NOON + dt.timedelta(minutes=20), seen)
     assert due == [] and hb.SILENT in prompt and "Nothing is scheduled" in prompt
-    assert "- Building Windfall" in prompt and "12:00-12:10 blender.exe (donut.blend)" in prompt
+    assert "- Building Lumi" in prompt and "12:00-12:10 blender.exe (donut.blend)" in prompt
     assert "12:15-12:15 brave.exe (YouTube)" in prompt and "Fri 12:00 Nice donut so far." in prompt
 
 

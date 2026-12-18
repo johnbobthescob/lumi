@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from windfall import triggers as t
+from lumi import triggers as t
 
 
 @pytest.fixture(autouse=True)
@@ -16,15 +16,15 @@ def isolated(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize(("phrase", "event", "note"), [
     ("remind me to push when I next open the terminal", {"event": "app_opened", "exe": "CMD.EXE"}, "push"),
-    ("when CI finishes on windfall tell me", {"event": "ci_status", "repo": "owner/Windfall", "status": "success"},
-     "CI finished on windfall."),
+    ("when CI finishes on lumi tell me", {"event": "ci_status", "repo": "owner/Lumi", "status": "success"},
+     "CI finished on lumi."),
     ("when Claude is done in skydive, say so", {"event": "agent_state", "kind": "Claude", "project": "skydive", "state": "done"},
      "Claude is done in skydive."),
     ("next time I open Discord remind me to reply to Sam", {"event": "app_opened", "exe": "discord.exe"}, "reply to Sam"),
     ("when I've been coding for 2 hours suggest a break", {"event": "app_focused", "exe": "Cursor.exe", "minutes_in_app": 120},
      "Time for a break."),
     ("when I get back to my PC", {"event": "user_returned", "away_minutes": 3}, "Welcome back."),
-    ("when the build fails", {"event": "ci_status", "repo": "windfall", "status": "failure"}, "The build failed."),
+    ("when the build fails", {"event": "ci_status", "repo": "lumi", "status": "failure"}, "The build failed."),
     ("When I’ve been idle for ten minutes remind me to rest".replace("ten", "10"), {"event": "idle", "minutes": 10}, "rest"),
 ])
 def test_spoken(phrase, event, note, tmp_path):
@@ -55,17 +55,17 @@ def test_reject(fields):
 
 
 def test_scopes():
-    t.add(t.parse("remind me to push when I next open the terminal in Windfall"))
+    t.add(t.parse("remind me to push when I next open the terminal in Lumi"))
     t.add(t.parse("when Claude is done in skydive, say so"))
-    t.add(t.parse("when CI finishes on windfall tell me"))
+    t.add(t.parse("when CI finishes on lumi tell me"))
     assert not t.feed({"event": "app_opened", "exe": "wt.exe", "title": "another project"})
-    assert not t.feed({"event": "app_opened", "exe": "notcmd.exe", "title": "Windfall"})
-    assert t.feed({"event": "app_opened", "exe": r"C:\Windows\PowerShell.exe", "title": "Windfall - PS"})
+    assert not t.feed({"event": "app_opened", "exe": "notcmd.exe", "title": "Lumi"})
+    assert t.feed({"event": "app_opened", "exe": r"C:\Windows\PowerShell.exe", "title": "Lumi - PS"})
     assert not t.feed({"event": "agent_state", "kind": "codex", "project": "skydive", "state": "done"})
     assert not t.feed({"event": "agent_state", "kind": "claude", "project": "other", "state": "done"})
     assert not t.feed({"event": "ci_status", "repo": "other", "status": "done"})
-    assert not t.feed({"event": "ci_status", "repo": "windfall", "status": "running"})
-    assert t.feed({"event": "ci_status", "repo": "windfall", "status": "failed"})
+    assert not t.feed({"event": "ci_status", "repo": "lumi", "status": "running"})
+    assert t.feed({"event": "ci_status", "repo": "lumi", "status": "failed"})
 
 
 def test_thresholds():

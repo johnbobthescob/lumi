@@ -1,6 +1,6 @@
 """Live Windows check: keyboard actions reach the user's app, fast.
 
-Windfall's pill takes keyboard focus for dictation. This opens a disposable
+Lumi's pill takes keyboard focus for dictation. This opens a disposable
 practice pad, then puts a window owned by this process in front (standing in
 for the pill) and has a scripted model send key sequences. They must land in
 the pad, not in our own window. No network; touches only the practice pad.
@@ -16,16 +16,16 @@ import uuid
 
 from PySide6.QtWidgets import QApplication, QWidget
 
-from windfall import desktop as win
-from windfall.pilot import Task
-from windfall.providers import CODEX
-from windfall.workspace import Desktop, belongs, bring
+from lumi import desktop as win
+from lumi.pilot import Task
+from lumi.providers import CODEX
+from lumi.workspace import Desktop, belongs, bring
 
-title = "Windfall Practice · " + uuid.uuid4().hex[:6]
-proc = subprocess.Popen([sys.executable, "-m", "windfall.practice"], env={**os.environ, "WINDFALL_PRACTICE_TITLE": title})
+title = "Lumi Practice · " + uuid.uuid4().hex[:6]
+proc = subprocess.Popen([sys.executable, "-m", "lumi.practice"], env={**os.environ, "LUMI_PRACTICE_TITLE": title})
 app = QApplication(sys.argv)
 pill = QWidget()
-pill.setWindowTitle("Windfall check pill")
+pill.setWindowTitle("Lumi check pill")
 pill.resize(260, 80)
 
 
@@ -68,19 +68,19 @@ try:
     app.processEvents()
     assert belongs(win.gui.GetForegroundWindow()) == os.getpid(), "stand-in pill did not take focus"
 
-    word = "windfall keys"
+    word = "lumi keys"
     seq = [c if c != " " else "space" for c in word] + ["enter"]
     t0 = time.monotonic()
     chat = Script([
         lambda: [{"do": "keys", "seq": seq, "gap": 0}, {"say": "", "next": "look"}],
         lambda: [{"say": " | ".join(names()), "next": "done"}],
     ])
-    result = Task("type windfall keys", CODEX, "scripted", conversation=chat, instant=False).run(Desktop(), lambda *a: None, None)
+    result = Task("type lumi keys", CODEX, "scripted", conversation=chat, instant=False).run(Desktop(), lambda *a: None, None)
     took = time.monotonic() - t0
     print(f"{took:.2f}s", result.message, flush=True)
     assert win.gui.GetForegroundWindow() == pad.hwnd, "focus did not go back to the pad"
     assert "Added • " + word in result.message, result.message
-    print("PASS keys reach the app behind Windfall's own window", flush=True)
+    print("PASS keys reach the app behind Lumi's own window", flush=True)
 
     # Throughput: 40 presses with the default 60 ms gap, as a game would get.
     edit.SetFocus()

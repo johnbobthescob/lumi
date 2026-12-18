@@ -1,4 +1,4 @@
-//! Windfall's global input hooks, on their own native thread.
+//! Lumi's global input hooks, on their own native thread.
 //!
 //! Windows calls a low-level hook for every key press and mouse move on the
 //! whole PC, and waits for it. In Python that meant taking the GIL on the GUI
@@ -34,13 +34,13 @@ const VK_RWIN: i32 = 0x5C;
 const VK_CAPITAL: u32 = 0x14;
 const VK_ESCAPE: u32 = 0x1B;
 const VK_RCONTROL: u32 = 0xA3;
-const CHORD_ID: usize = 78; // the WM_HOTKEY id Windfall already handles
+const CHORD_ID: usize = 78; // the WM_HOTKEY id Lumi already handles
 const QUICK_ID: usize = 79; // WM_HOTKEY id for a double tap of Right Ctrl
 const TAP_MS: u64 = 300; // longest press that still counts as a tap
 const DOUBLE_MS: u64 = 450; // longest gap between the two taps
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0); // where the chord is posted
-static TAG: AtomicUsize = AtomicUsize::new(0); // dwExtraInfo on Windfall's own input
+static TAG: AtomicUsize = AtomicUsize::new(0); // dwExtraInfo on Lumi's own input
 static CHORD: AtomicBool = AtomicBool::new(false); // Shift + Caps Lock reserved
 static CAPS_HELD: AtomicBool = AtomicBool::new(false);
 static WATCH_MOUSE: AtomicBool = AtomicBool::new(false);
@@ -193,12 +193,12 @@ fn this_module() -> HINSTANCE {
 }
 
 /// Start the hook thread. `window` receives WM_HOTKEY(78) for the chord;
-/// `tag` marks Windfall's own SendInput events. Returns 1 when both hooks are
+/// `tag` marks Lumi's own SendInput events. Returns 1 when both hooks are
 /// installed (or already running), 0 on failure.
 #[no_mangle]
-pub extern "C" fn wf_start(window: isize, tag: usize) -> i32 {
+pub extern "C" fn lumi_start(window: isize, tag: usize) -> i32 {
     // 0 means "keep the current window": the emergency stop starts the hooks
-    // too, and must not take the shortcut away from Windfall's window.
+    // too, and must not take the shortcut away from Lumi's window.
     if window != 0 {
         WINDOW.store(window, SeqCst);
     }
@@ -248,7 +248,7 @@ pub extern "C" fn wf_start(window: isize, tag: usize) -> i32 {
 
 /// Remove both hooks and end the thread.
 #[no_mangle]
-pub extern "C" fn wf_stop() {
+pub extern "C" fn lumi_stop() {
     let taken = THREAD.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some((id, handle)) = taken {
         unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) };
@@ -258,7 +258,7 @@ pub extern "C" fn wf_stop() {
 
 /// Reserve (1) or release (0) Shift + Caps Lock.
 #[no_mangle]
-pub extern "C" fn wf_chord(on: i32) {
+pub extern "C" fn lumi_chord(on: i32) {
     CHORD.store(on != 0, SeqCst);
     if on == 0 {
         CAPS_HELD.store(false, SeqCst);
@@ -267,7 +267,7 @@ pub extern "C" fn wf_chord(on: i32) {
 
 /// Watch for a Right Ctrl double tap (1) or ignore it (0).
 #[no_mangle]
-pub extern "C" fn wf_quick(on: i32) {
+pub extern "C" fn lumi_quick(on: i32) {
     QUICK.store(on != 0, SeqCst);
     LAST_TAP.store(0, SeqCst);
     RCTRL_DOWN.store(0, SeqCst);
@@ -275,33 +275,33 @@ pub extern "C" fn wf_quick(on: i32) {
 
 /// Count physical mouse input (1) or ignore it (0). Off outside tasks.
 #[no_mangle]
-pub extern "C" fn wf_watch_mouse(on: i32) {
+pub extern "C" fn lumi_watch_mouse(on: i32) {
     WATCH_MOUSE.store(on != 0, SeqCst);
 }
 
-/// Windfall is moving focus through UI Automation, which may inject keys.
+/// Lumi is moving focus through UI Automation, which may inject keys.
 #[no_mangle]
-pub extern "C" fn wf_uia_focus(on: i32) {
+pub extern "C" fn lumi_uia_focus(on: i32) {
     UIA_FOCUS.store(on != 0, SeqCst);
 }
 
 /// Milliseconds since the last physical key press or (watched) mouse input.
 #[no_mangle]
-pub extern "C" fn wf_idle_ms() -> u64 {
+pub extern "C" fn lumi_idle_ms() -> u64 {
     now().saturating_sub(LAST_INPUT.load(SeqCst))
 }
 
 #[no_mangle]
-pub extern "C" fn wf_keys() -> u32 {
+pub extern "C" fn lumi_keys() -> u32 {
     KEYS.load(SeqCst)
 }
 
 #[no_mangle]
-pub extern "C" fn wf_mouse() -> u32 {
+pub extern "C" fn lumi_mouse() -> u32 {
     MOUSE.load(SeqCst)
 }
 
 #[no_mangle]
-pub extern "C" fn wf_escapes() -> u32 {
+pub extern "C" fn lumi_escapes() -> u32 {
     ESCAPES.load(SeqCst)
 }

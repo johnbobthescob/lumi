@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from windfall import usage
+from lumi import usage
 
 
 @pytest.fixture
@@ -69,7 +69,7 @@ def test_logs_and_duplicates(logs):
     meter, codex, claude, now = logs
     write(
         codex,
-        {"type": "session_meta", "payload": {"originator": "windfall"}},
+        {"type": "session_meta", "payload": {"originator": "lumi"}},
         {"type": "turn_context", "payload": {"model": "gpt"}},
         event(now, 10),
         event(now, 10),
@@ -145,7 +145,7 @@ def test_invalid_records_and_missing_fields(logs):
         {
             "type": "assistant",
             "timestamp": now,
-            "cwd": "C:/Temp/windfall-abcd1234",
+            "cwd": "C:/Temp/lumi-abcd1234",
             "message": {
                 "usage": {
                     "cache_creation": {"ephemeral_5m_input_tokens": 3},

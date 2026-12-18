@@ -43,4 +43,4 @@ rule out a blank frame, then checks the full frame when needed.
 The settle thumbnail saved about 0.1 ms, so the settle gate stays in Pillow.
 The codecs and Base64 implementation are unchanged. Live display capture was
 excluded for privacy, so the display still uses ImageGrab. Use
-`WINDFALL_PYTHON_FAST=1` to force the original paths.
+`LUMI_PYTHON_FAST=1` to force the original paths.

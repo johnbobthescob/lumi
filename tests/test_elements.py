@@ -3,7 +3,7 @@
 import os
 from types import SimpleNamespace
 
-from windfall import elements as el
+from lumi import elements as el
 
 VIEW = (-100, 50, 300, 250)
 SIZE = (200, 80)

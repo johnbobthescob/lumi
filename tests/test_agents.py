@@ -4,7 +4,7 @@ import tomllib
 
 import pytest
 
-from windfall import agents, api, mcp
+from lumi import agents, api, mcp
 
 
 @pytest.fixture(autouse=True)

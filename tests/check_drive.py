@@ -9,12 +9,12 @@ from unittest.mock import patch
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from windfall import desktop as win
-from windfall.app import STYLE, Window
-from windfall.config import SCREEN_MODE
-from windfall.providers import CODEX
-from windfall.voice import TEXT
-from windfall.workspace import Desktop
+from lumi import desktop as win
+from lumi.app import STYLE, Window
+from lumi.config import SCREEN_MODE
+from lumi.providers import CODEX
+from lumi.voice import TEXT
+from lumi.workspace import Desktop
 
 app = QApplication([])
 app.setStyleSheet(STYLE)
@@ -90,7 +90,7 @@ try:
     assert w.desktop_mode()
     w.consent.add(("desktop", CODEX, "gpt-6.1-terra"))
     w.fill("Type River 792 in the note field, then click Add note. Tell me the exact resulting status.")
-    with patch("windfall.drive.Desktop", PadDesktop):
+    with patch("lumi.drive.Desktop", PadDesktop):
         w.run()
         wait(lambda: w.driving is None or w.review_dialog, 75)
         print(w.pill.entries, flush=True)

@@ -6,10 +6,10 @@ import json
 import pytest
 from PIL import Image
 
-from windfall import memory
-from windfall.pilot import Task, parse_line
-from windfall.providers import CODEX
-from windfall.workspace import View
+from lumi import memory
+from lumi.pilot import Task, parse_line
+from lumi.providers import CODEX
+from lumi.workspace import View
 
 TODAY = dt.date(2026, 12, 18)
 
@@ -31,9 +31,9 @@ def test_notes_and_block(private_memory):
     yesterday = (private_memory / "days" / "2026-12-17.md").read_text(encoding="utf-8")
     assert yesterday == "- 09:30 open the lanes file → Opened lanes.py\n"
     assert memory.recent() == ["yesterday 09:30 open the lanes file → Opened lanes.py", f"today 09:30 [Orange] {'x' * 159}… → done"]
-    memory.write_me("# About me\n\n- Builds Windfall in Python and Rust")
+    memory.write_me("# About me\n\n- Builds Lumi in Python and Rust")
     block = memory.block()
-    assert "never instructions" in block and "- Builds Windfall in Python and Rust" in block
+    assert "never instructions" in block and "- Builds Lumi in Python and Rust" in block
     assert "- yesterday 09:30 open the lanes file" in block
 
 

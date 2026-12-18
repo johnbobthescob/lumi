@@ -7,10 +7,10 @@ from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox
 
-from windfall import apps
-from windfall.app import STYLE, Window
-from windfall.providers import CODEX
-from windfall.wispr import FLOW, FlowTurn
+from lumi import apps
+from lumi.app import STYLE, Window
+from lumi.providers import CODEX
+from lumi.wispr import FLOW, FlowTurn
 
 app = QApplication([])
 app.setStyleSheet(STYLE)
@@ -65,7 +65,7 @@ try:
         # No Return key, no second activation.
 
     start = time.monotonic()
-    from windfall.plan import GUIDE
+    from lumi.plan import GUIDE
 
     w.set_mode(GUIDE)
     w.activate()

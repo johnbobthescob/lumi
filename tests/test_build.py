@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from PIL import Image
 
-from windfall import (
+from lumi import (
     agents,
     browser,
     build,
@@ -22,9 +22,9 @@ from windfall import (
     screens,
     usage,
 )
-from windfall.devlane import DevLane
-from windfall.drive import Drive
-from windfall.workspace import View
+from lumi.devlane import DevLane
+from lumi.drive import Drive
+from lumi.workspace import View
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +38,7 @@ def fake_clients(monkeypatch):
 def manager(tmp_path):
     completed = Queue()
     runner = Mock(return_value=(0, b"progress\nBuilt the game.\n\n"))
-    jobs = build.Builder(agents.Board(), completed.put, root=tmp_path / "Windfall Projects", runner=runner)
+    jobs = build.Builder(agents.Board(), completed.put, root=tmp_path / "Lumi Projects", runner=runner)
     jobs.result = lambda: completed.get(timeout=3)
     yield jobs
     jobs.close()
@@ -50,7 +50,7 @@ def test_slug_root_and_reuse(tmp_path, monkeypatch):
     assert build.slug("a" * 39 + " !! b") == "a" * 39
     assert build.slug("x" * 99) == "x" * 40
     folder = build.project_folder("Snake game")
-    assert folder == tmp_path / "Windfall Projects" / "snake-game"
+    assert folder == tmp_path / "Lumi Projects" / "snake-game"
     assert build.project_folder("SNAKE--GAME") == folder
 
 
@@ -60,14 +60,14 @@ def test_refuse_paths_and_devices(tmp_path, name):
         build.project_folder(name, tmp_path)
 
 
-@pytest.mark.parametrize("part", ["", "snake", "snake/.windfall"])
+@pytest.mark.parametrize("part", ["", "snake", "snake/.lumi"])
 def test_junction_escape(manager, tmp_path, part):
     outside = tmp_path / "outside"
     outside.mkdir()
     junction = manager.root / part
     junction.parent.mkdir(parents=True, exist_ok=True)
     _winapi.CreateJunction(str(outside), str(junction))
-    if part.endswith(".windfall"):
+    if part.endswith(".lumi"):
         manager.start("snake", "build it")
         assert manager.result().state == "failed"
     else:
@@ -81,8 +81,8 @@ def test_hardlinked_log_and_preview_are_refused(manager, tmp_path):
     folder = build.project_folder("snake", manager.root)
     outside = tmp_path / "secret"
     outside.write_bytes(b"do not change")
-    (folder / ".windfall").mkdir()
-    (folder / ".windfall/build.log").hardlink_to(outside)
+    (folder / ".lumi").mkdir()
+    (folder / ".lumi/build.log").hardlink_to(outside)
     (folder / "index.html").hardlink_to(outside)
     job = manager.start("snake", "build it")
     assert manager.result().state == "failed"
@@ -146,7 +146,7 @@ def test_follow_up_summary_errors_and_log(manager):
     assert json.loads(message.splitlines()[-1]) == {"request": request}
     for phrase in ("self-contained", "index.html", "README.md", "one-line summary", "No build step", "No network installs"):
         assert phrase in message
-    assert (folder / ".windfall/build.log").read_bytes().endswith(b"Built the game.\n\n")
+    assert (folder / ".lumi/build.log").read_bytes().endswith(b"Built the game.\n\n")
     job.errors = "console error: syntax error"
     manager.runner.return_value = (0, b"x" * (build.LOG_LIMIT + 1))
     next_job = manager.start("", "fix the errors", "claude")
@@ -156,7 +156,7 @@ def test_follow_up_summary_errors_and_log(manager):
         "request": "fix the errors", "previous_summary": job.summary, "diagnostics": job.errors,
     }
     assert len(next_job.summary) == 300
-    assert (folder / ".windfall/build.log").stat().st_size == build.LOG_LIMIT
+    assert (folder / ".lumi/build.log").stat().st_size == build.LOG_LIMIT
     assert manager.board.summary() == "Claude in snake-game is done."
 
 
@@ -250,7 +250,7 @@ def test_service_integration(manager, monkeypatch):
     assert "done" in service["builds"]({})
     assert "No matching" in service["build"]({"cancel": True})
     ui.build_finished(job)
-    assert "ready in Windfall Projects" in ui.say_extra.call_args.args[0]
+    assert "ready in Lumi Projects" in ui.say_extra.call_args.args[0]
     ui.light.submit.assert_not_called()
     (job.folder / "index.html").write_bytes(b"test")
     ui.settings.value.side_effect = {}.get

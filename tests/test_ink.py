@@ -3,7 +3,7 @@
 import pytest
 from PySide6.QtCore import QPointF, QRect, QRectF
 
-from windfall.ink import label_rect, prepare
+from lumi.ink import label_rect, prepare
 
 SCREEN = QRect(0, 0, 800, 600)
 

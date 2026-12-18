@@ -10,12 +10,12 @@ from unittest.mock import Mock
 import pytest
 from PIL import Image
 
-from windfall import drive
-from windfall.browser import Browser, BrowserDesk, BrowserWindows
-from windfall.codex import Conversation
-from windfall.lanes import Lanes, route
-from windfall.pilot import Action, Task
-from windfall.providers import CODEX, Stopped
+from lumi import drive
+from lumi.browser import Browser, BrowserDesk, BrowserWindows
+from lumi.codex import Conversation
+from lumi.lanes import Lanes, route
+from lumi.pilot import Action, Task
+from lumi.providers import CODEX, Stopped
 
 
 @pytest.mark.parametrize("prefix", ["also", "Meanwhile,", "at the same time", "in another tab",
@@ -192,7 +192,7 @@ def test_target_ownership_across_tab_changes_closure_and_followups():
 def test_missing_target_never_attaches_to_the_first_page(monkeypatch):
     browser = FakeBrowser([{"id": "blue"}])
     browser.new_window = lambda: "not-ready"
-    monkeypatch.setattr("windfall.browser.time.sleep", lambda _: None)
+    monkeypatch.setattr("lumi.browser.time.sleep", lambda _: None)
     with pytest.raises(RuntimeError, match="didn't appear"), BrowserDesk(browser=browser, lane="Orange"):
         pytest.fail("must not enter a foreign tab")
     assert not browser.attached
@@ -355,7 +355,7 @@ def test_password_refusal_survives_switching_tabs():
 
 
 def test_a_colour_word_without_a_pause_is_not_a_name():
-    from windfall.lanes import route
+    from lumi.lanes import route
 
     assert route("orange juice recipes", OrderedDict(), True) == ("start", "Blue", "orange juice recipes")
     assert route("Orange, open GitHub", OrderedDict(), True) == ("start", "Orange", "open GitHub")

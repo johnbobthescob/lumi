@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from PIL import Image
 
-from windfall import (
+from lumi import (
     agents,
     browser,
     config,
@@ -22,7 +22,7 @@ from windfall import (
     talk,
     tasks,
 )
-from windfall.workspace import View
+from lumi.workspace import View
 
 
 def test_lanes_is_stop_does_not_kill_normal_commands():
@@ -206,7 +206,7 @@ def test_agents_toml_bom_and_no_trailing_newline(tmp_path):
 def test_mcp_task_status_tool(monkeypatch):
     seen = []
     monkeypatch.setattr(mcp, "request", lambda path, data=None: (seen.append((path, data)) or {"status": "done"}))
-    res = mcp.call("windfall_task_status", {"id": "abc123"})
+    res = mcp.call("lumi_task_status", {"id": "abc123"})
     assert res == {"status": "done"} and seen == [("/task/abc123", None)]
 
 
@@ -219,7 +219,7 @@ def test_tasks_requeue(tmp_path, monkeypatch):
 
 
 def test_extras_knowledge_stamp_key():
-    from windfall.extras import KNOWLEDGE_EVERY, Extras
+    from lumi.extras import KNOWLEDGE_EVERY, Extras
 
     class FakeOwner(Extras):
         def __init__(self):
@@ -247,7 +247,7 @@ def test_extras_knowledge_stamp_key():
 def test_wispr_latest_dictation_waits_while_transcribing_long_utterance(tmp_path, monkeypatch):
     import sqlite3
 
-    from windfall import wispr
+    from lumi import wispr
 
     db = tmp_path / "flow.sqlite"
     con = sqlite3.connect(db)

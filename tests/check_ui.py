@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QTimer
 
-from windfall.app import STYLE, QApplication, Window, logo
+from lumi.app import STYLE, QApplication, Window, logo
 
 app = QApplication([])
 app.setStyleSheet(STYLE)

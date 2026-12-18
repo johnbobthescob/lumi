@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from windfall.devlane import DevLane
+from lumi.devlane import DevLane
 
 
 class CDP:

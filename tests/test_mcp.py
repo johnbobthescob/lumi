@@ -5,12 +5,12 @@ import tomllib
 
 import pytest
 
-from windfall import agents, api, mcp
+from lumi import agents, api, mcp
 
 
 @pytest.fixture(autouse=True)
 def paths(tmp_path, monkeypatch):
-    monkeypatch.setattr(api, "folder", lambda: tmp_path / "Windfall")
+    monkeypatch.setattr(api, "folder", lambda: tmp_path / "Lumi")
     monkeypatch.setattr(agents, "codex_path", lambda: tmp_path / "config.toml")
 
 
@@ -46,7 +46,7 @@ def rpc(method, **params):
 
 
 def tool(name, **args):
-    return mcp.dispatch(rpc("tools/call", name="windfall_" + name, arguments=args))["result"]
+    return mcp.dispatch(rpc("tools/call", name="lumi_" + name, arguments=args))["result"]
 
 
 def test_stdio(tmp_path, bridge):
@@ -55,7 +55,7 @@ def test_stdio(tmp_path, bridge):
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         rpc("ping"),
         rpc("tools/list"),
-        rpc("tools/call", name="windfall_status"),
+        rpc("tools/call", name="lumi_status"),
         rpc("initialize", protocolVersion="future"),
         rpc("unknown"),
     ]
@@ -80,7 +80,7 @@ def test_stdio(tmp_path, bridge):
 
 
 def test_windowed_pipe_fallback(tmp_path):
-    code = "import sys; from windfall import mcp; sys.stdin=sys.stdout=None; mcp.main()"
+    code = "import sys; from lumi import mcp; sys.stdin=sys.stdout=None; mcp.main()"
     run = subprocess.run(
         [mcp.command()[0], "-c", code],
         input=b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n',
@@ -144,16 +144,16 @@ def test_config_coexists_with_hooks(tmp_path):
     path = agents.codex_path()
     original = b'model = "mine"\n[mcp_servers.other]\ncommand = "other"\n'
     path.write_bytes(original)
-    exe = r"C:\Wind fall\Windfall.exe"
-    assert mcp.claude_command(exe, True) == f'claude mcp add --scope user windfall -- "{exe}" --mcp'
-    assert mcp.claude_command("python", False).endswith("-- python -m windfall.mcp")
+    exe = r"C:\Wind fall\Lumi.exe"
+    assert mcp.claude_command(exe, True) == f'claude mcp add --scope user lumi -- "{exe}" --mcp'
+    assert mcp.claude_command("python", False).endswith("-- python -m lumi.mcp")
     mcp.install(exe, True)
     assert mcp.installed()
     assert "No change" in mcp.install(exe, True)
     assert len(list(tmp_path.glob("*.bak"))) == 1
     agents.install("codex", 1234)
     settings = tomllib.loads(path.read_text(encoding="utf-8"))
-    assert settings["mcp_servers"]["windfall"] == {"command": exe, "args": ["--mcp"]}
+    assert settings["mcp_servers"]["lumi"] == {"command": exe, "args": ["--mcp"]}
     mcp.install("python", False)
     assert "PYTHONSAFEPATH" in path.read_text(encoding="utf-8")
     mcp.uninstall()
@@ -164,7 +164,7 @@ def test_config_coexists_with_hooks(tmp_path):
 
 def test_existing_server():
     path = agents.codex_path()
-    original = b'[mcp_servers.windfall]\ncommand = "mine"\n'
+    original = b'[mcp_servers.lumi]\ncommand = "mine"\n'
     path.write_bytes(original)
     with pytest.raises(ValueError, match="Existing Codex MCP"):
         mcp.install()

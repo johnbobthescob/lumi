@@ -1,12 +1,12 @@
-"""Talking to Windfall continuously with Wispr Flow. No mic, audio or Flow."""
+"""Talking to Lumi continuously with Wispr Flow. No mic, audio or Flow."""
 
 import threading
 import time
 
 import pytest
 
-from windfall import config, drive, talk
-from windfall.wispr import FLOW
+from lumi import config, drive, talk
+from lumi.wispr import FLOW
 
 
 def test_its_own_voice_coming_back_is_ignored(monkeypatch):
@@ -80,7 +80,7 @@ def test_flow_keeps_listening_mid_task_in_browser_mode_without_the_speech_model(
 @pytest.mark.parametrize("workspace", [config.SCREEN_MODE, config.BROWSER_MODE])
 def test_corrections_are_heard_on_device_without_touching_focus(monkeypatch, workspace):
     # Flow would paste into the app being driven, or pull focus to the pill
-    # while you type elsewhere, so Windfall's own recognizer listens for
+    # while you type elsewhere, so Lumi's own recognizer listens for
     # "wait, no…" instead, and shows the words as you say them.
     heard = []
 

@@ -6,11 +6,11 @@ import time
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 
-from windfall.app import GUIDE, STYLE, QApplication, Window, win
-from windfall.desktop import key, send, user
-from windfall.overlay import Crop, preferences
-from windfall.providers import LOCAL
-from windfall.voice import WISPR
+from lumi.app import GUIDE, STYLE, QApplication, Window, win
+from lumi.desktop import key, send, user
+from lumi.overlay import Crop, preferences
+from lumi.providers import LOCAL
+from lumi.voice import WISPR
 
 app = QApplication([])
 app.setStyleSheet(STYLE)
@@ -79,9 +79,9 @@ try:
     QTimer.singleShot(400, select)
     w.area()
     # No microphone or network. A test utterance goes into the editable pill.
-    from windfall import live, session
-    from windfall.providers import CLAUDE
-    from windfall.voice import WINDOWS
+    from lumi import live, session
+    from lumi.providers import CLAUDE
+    from lumi.voice import WINDOWS
 
     w.settings.setValue("voice", WINDOWS)
     w.settings.setValue("style", "Off")

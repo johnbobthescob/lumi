@@ -5,10 +5,10 @@ import json
 import pytest
 from PIL import Image
 
-from windfall import notes
-from windfall.pilot import Task, parse_line
-from windfall.providers import CODEX
-from windfall.workspace import View
+from lumi import notes
+from lumi.pilot import Task, parse_line
+from lumi.providers import CODEX
+from lumi.workspace import View
 
 
 @pytest.fixture

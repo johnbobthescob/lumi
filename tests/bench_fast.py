@@ -1,6 +1,6 @@
 r"""Run .venv\Scripts\python.exe tests/bench_fast.py [-n 60] [--synthetic-only] [--baseline].
 
-Left column: today's Pillow/pywin32 path. Right column: windfall.fast (needs the
+Left column: today's Pillow/pywin32 path. Right column: lumi.fast (needs the
 built DLL; --baseline skips it). Cells are median / p95 milliseconds.
 
 Only PrintWindow on a private, non-activating test window. No input, browser
@@ -21,7 +21,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from windfall.freefall import gate  # noqa: E402, RUF100
+from lumi.freefall import gate  # noqa: E402, RUF100
 
 
 def pattern():
@@ -29,7 +29,7 @@ def pattern():
     draw = ImageDraw.Draw(image)
     draw.rectangle((0, 0, 275, 1080), fill="#102445")
     for i in range(21):
-        draw.text((30, 20 + 49 * i), f"Windfall     Project {i + 1}", "#a4e1ec", font_size=20)
+        draw.text((30, 20 + 49 * i), f"Lumi     Project {i + 1}", "#a4e1ec", font_size=20)
         for j in range(3):
             x, y = 300 + j * 535, 14 + i * 50
             draw.rectangle((x, y, x + 515, y + 44), fill="white")
@@ -118,14 +118,14 @@ def window(image):
 def private_window(image):
     import win32process
 
-    from windfall import desktop
+    from lumi import desktop
 
     with window(image) as hwnd:
         yield desktop.Target(hwnd, win32process.GetWindowThreadProcessId(hwnd)[1], "Test")
 
 
 def print_hwnd(hwnd, w, h):
-    from windfall import desktop
+    from lumi import desktop
 
     return desktop._print_window(hwnd, w, h)
 
@@ -176,7 +176,7 @@ def main():
     n = args.n
     fast = None
     if not args.baseline:
-        from windfall import fast
+        from lumi import fast
         if fast.library() is None:
             parser.error("Build native/fast in release mode or pass --baseline")
 
@@ -218,7 +218,7 @@ def main():
     run("Browser to JPEG + base64", lambda: payload(gate.downscale(browser(), 1440), jpg),
         lambda: payload(fast.downscale(browser(), 1440), jpg))
     if not args.synthetic_only:
-        from windfall import desktop
+        from lumi import desktop
 
         with private_window(full) as target:
             frame = baseline_capture(target)

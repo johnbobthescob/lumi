@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from windfall import listen
+from lumi import listen
 
-pytestmark = pytest.mark.skipif(not listen.ready(), reason="Windfall speech model not installed")
+pytestmark = pytest.mark.skipif(not listen.ready(), reason="Lumi speech model not installed")
 
 
 @pytest.fixture(scope="module")
@@ -91,7 +91,7 @@ def test_live_endpoints(monkeypatch, speech):
 def test_voice_engine_streams_partials_and_returns_the_final(monkeypatch):
     import threading
 
-    from windfall import listen, voice
+    from lumi import listen, voice
 
     class Fake:
         def __init__(self, on_partial, on_final, pause):

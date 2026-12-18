@@ -6,8 +6,8 @@ import socket
 import pytest
 from PIL import Image
 
-from windfall import browser, codex, instant, pilot, soul
-from windfall.workspace import View
+from lumi import browser, codex, instant, pilot, soul
+from lumi.workspace import View
 
 
 def test_soul_reads_personal_files_with_fallback(tmp_path, monkeypatch):

@@ -5,10 +5,10 @@ import threading
 import pytest
 from PIL import Image
 
-from windfall import elements, screens, talk, workspace
-from windfall.elements import Element
-from windfall.pilot import PROTOCOL, parse_line
-from windfall.workspace import Desktop, View
+from lumi import elements, screens, talk, workspace
+from lumi.elements import Element
+from lumi.pilot import PROTOCOL, parse_line
+from lumi.workspace import Desktop, View
 
 SIZE = (960, 540)
 MAIN = ("\\\\.\\DISPLAY1", (0, 0, 1920, 1080), True)
@@ -101,33 +101,33 @@ def test_speech_off_or_missing_voice_stays_silent(monkeypatch):
 
 
 class FakeHooks:
-    """Stands in for windfall_hooks.dll: counters the hook thread would bump."""
+    """Stands in for lumi_hooks.dll: counters the hook thread would bump."""
 
     def __init__(self):
         self.keys = self.mouse = self.escapes = 0
         self.watching = None
 
-    def wf_start(self, hwnd, tag):
+    def lumi_start(self, hwnd, tag):
         return 1
 
-    def wf_watch_mouse(self, on):
+    def lumi_watch_mouse(self, on):
         self.watching = bool(on)
 
-    def wf_keys(self):
+    def lumi_keys(self):
         return self.keys
 
-    def wf_mouse(self):
+    def lumi_mouse(self):
         return self.mouse
 
-    def wf_escapes(self):
+    def lumi_escapes(self):
         return self.escapes
 
-    def wf_idle_ms(self):
+    def lumi_idle_ms(self):
         return 0
 
 
 def test_native_hooks_drive_stop_and_pause(monkeypatch):
-    from windfall import native, shortcuts
+    from lumi import native, shortcuts
 
     fake = FakeHooks()
     monkeypatch.setattr(native, "hooks", lambda: fake)
@@ -162,8 +162,8 @@ def test_native_hooks_drive_stop_and_pause(monkeypatch):
 
 
 def test_second_screen_borrows_focus_only_for_keyboard_steps(monkeypatch):
-    """You type on the main screen (window 1); Windfall works on the pen display (window 2)."""
-    from windfall import desktop as win
+    """You type on the main screen (window 1); Lumi works on the pen display (window 2)."""
+    from lumi import desktop as win
 
     state = {"fg": 1}
     brought = []

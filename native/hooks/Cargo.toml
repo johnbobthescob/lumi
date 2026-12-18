@@ -1,8 +1,8 @@
 [package]
-name = "windfall_hooks"
+name = "lumi_hooks"
 version = "0.1.0"
 edition = "2021"
-description = "Windfall's global keyboard and mouse hooks on a native thread, so input never waits on Python."
+description = "Lumi's global keyboard and mouse hooks on a native thread, so input never waits on Python."
 license = "MIT"
 
 [lib]

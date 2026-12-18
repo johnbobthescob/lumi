@@ -6,7 +6,7 @@ import json
 import pytest
 from PIL import Image
 
-from windfall.pilot import (
+from lumi.pilot import (
     PROTOCOL,
     Action,
     Changed,
@@ -17,8 +17,8 @@ from windfall.pilot import (
     parse_line,
     review_reason,
 )
-from windfall.providers import CODEX, Stopped
-from windfall.workspace import View, Window
+from lumi.providers import CODEX, Stopped
+from lumi.workspace import View, Window
 
 SIZE = (960, 540)
 
@@ -310,7 +310,7 @@ def test_repeated_moves_without_change_give_up(view):
 
 
 def test_countdown_vs_explicit_approval():
-    from windfall.pilot import countdown
+    from lumi.pilot import countdown
 
     assert countdown(Action("click", point=(1, 1)), "Send") == 4
     assert countdown(Action("type", text="hi", risk="confirm"), "Message") == 4
@@ -359,7 +359,7 @@ def test_words_added_mid_task_reach_the_next_turn(view):
 
 
 def test_refused_steer_and_late_words():
-    from windfall.codex import Conversation
+    from lumi.codex import Conversation
 
     conv = Conversation("terra")
     conv.steers = {7: "make it louder"}
@@ -370,8 +370,8 @@ def test_refused_steer_and_late_words():
 
 
 def test_click_by_control_id_and_drawing():
-    from windfall.elements import Element
-    from windfall.pilot import context
+    from lumi.elements import Element
+    from lumi.pilot import context
 
     send = Element(12, "button", "Send", "", (0, 0, 10, 10), (300, 200), (1,))
     act = parse_line({"do": "click", "id": 12}, SIZE, (send,))

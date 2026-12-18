@@ -1,4 +1,4 @@
-"""windfall.fast: the native library matches the Pillow/pywin32 path, falls back
+"""lumi.fast: the native library matches the Pillow/pywin32 path, falls back
 cleanly, survives bad input and does not leak.
 
 Native tests skip when native/fast has not been built. Window tests use a private
@@ -13,8 +13,8 @@ import pytest
 from bench_fast import pattern, print_hwnd, window
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
-from windfall import fast
-from windfall.freefall import gate
+from lumi import fast
+from lumi.freefall import gate
 
 lib = fast.library()
 native = pytest.mark.skipif(lib is None, reason="native/fast is not built")
@@ -59,11 +59,11 @@ def no_library(monkeypatch):
 
 @native
 def test_library_reports_abi():
-    assert lib.wf_abi() == fast.ABI
+    assert lib.lumi_abi() == fast.ABI
 
 
 def test_python_switch_disables_library(monkeypatch):
-    monkeypatch.setenv("WINDFALL_PYTHON_FAST", "1")
+    monkeypatch.setenv("LUMI_PYTHON_FAST", "1")
     assert fast.library() is None
     image = pattern()
     assert fast.downscale(image, 800).tobytes() == gate.downscale(image, 800).tobytes()
@@ -72,14 +72,14 @@ def test_python_switch_disables_library(monkeypatch):
 def test_frozen_binary_path(monkeypatch, tmp_path):
     monkeypatch.setattr(fast.sys, "frozen", True, raising=False)
     monkeypatch.setattr(fast.sys, "_MEIPASS", str(tmp_path), raising=False)
-    assert next(fast._candidates()) == tmp_path / "windfall/bin/windfall_fast.dll"
+    assert next(fast._candidates()) == tmp_path / "lumi/bin/lumi_fast.dll"
 
 
 def test_malformed_output_is_freed():
     released = []
 
     class Library:
-        wf_free = released.append
+        lumi_free = released.append
 
     buffer = fast._Buffer(123, 7)
     assert fast._take(Library(), buffer, (2, 2), "RGB") is None
@@ -87,11 +87,11 @@ def test_malformed_output_is_freed():
 
 
 def test_absent_and_garbage_libraries_load_as_none(monkeypatch, tmp_path):
-    junk = tmp_path / "windfall_fast.dll"
+    junk = tmp_path / "lumi_fast.dll"
     junk.write_bytes(b"MZ not a library")
     fast._load.cache_clear()
     try:
-        monkeypatch.setattr(fast, "_candidates", lambda: iter([tmp_path / "nope" / "windfall_fast.dll", junk]))
+        monkeypatch.setattr(fast, "_candidates", lambda: iter([tmp_path / "nope" / "lumi_fast.dll", junk]))
         assert fast._load() is None
     finally:
         fast._load.cache_clear()
@@ -210,11 +210,11 @@ def test_downscale_handles_cropped_and_large_images():
 def test_same_size_pack_is_exact():
     image = noise((123, 77), seed=5)
     ptr, _keep = fast._rgbx(image)
-    again = fast._take(lib, lib.wf_resize(ptr, 123 * 77 * 4, 123, 77, 123, 77), (123, 77), "RGB")
+    again = fast._take(lib, lib.lumi_resize(ptr, 123 * 77 * 4, 123, 77, 123, 77), (123, 77), "RGB")
     assert again.tobytes() == image.tobytes()
     one = Image.new("RGB", (1, 1), (9, 8, 7))
     ptr, _keep = fast._rgbx(one)
-    assert fast._take(lib, lib.wf_resize(ptr, 4, 1, 1, 1, 1), (1, 1), "RGB").getpixel((0, 0)) == (9, 8, 7)
+    assert fast._take(lib, lib.lumi_resize(ptr, 4, 1, 1, 1, 1), (1, 1), "RGB").getpixel((0, 0)) == (9, 8, 7)
 
 
 # --- change detection ----------------------------------------------------------
@@ -413,36 +413,36 @@ def test_c_abi_rejects_bad_input_without_crashing():
     good = c.create_string_buffer(8 * 8 * 4)
     ok = c.addressof(good)
     for call in (
-        lambda: lib.wf_resize(None, 0, 8, 8, 4, 4),
-        lambda: lib.wf_resize(ok, 8 * 8 * 4 - 1, 8, 8, 4, 4),  # wrong length
-        lambda: lib.wf_resize(ok, 8 * 8 * 4, 8, 8, 16, 16),  # upscale
-        lambda: lib.wf_resize(ok, 8 * 8 * 4, 8, 8, 0, 4),
-        lambda: lib.wf_resize(ok, 8 * 8 * 4, 0, 8, 4, 4),
-        lambda: lib.wf_resize(ok, 8 * 8 * 4, 40000, 8, 4, 4),
-        lambda: lib.wf_resize(ok, 8 * 8 * 4, 8, 8, 4, 0xFFFFFFFF),
-        lambda: lib.wf_signature(None, 0, 8, 8, 4, 4),
-        lambda: lib.wf_signature(ok, 8 * 8 * 4, 8, 8, 2000, 4),
-        lambda: lib.wf_signature(ok, 8 * 8 * 4, 8, 8, 0, 4),
-        lambda: lib.wf_window(None, 8, 8, 4, 4),
-        lambda: lib.wf_window(0x7FFFFF0, 8, 8, 4, 4),  # no such window
-        lambda: lib.wf_window(0x7FFFFF0, 8, 8, 16, 16),
-        lambda: lib.wf_window(0x7FFFFF0, 0, 8, 4, 4),
-        lambda: lib.wf_window(0x7FFFFF0, 40000, 40000, 4, 4),
-        lambda: lib.wf_screen(0, 0, 0, 0, 0, 0),
+        lambda: lib.lumi_resize(None, 0, 8, 8, 4, 4),
+        lambda: lib.lumi_resize(ok, 8 * 8 * 4 - 1, 8, 8, 4, 4),  # wrong length
+        lambda: lib.lumi_resize(ok, 8 * 8 * 4, 8, 8, 16, 16),  # upscale
+        lambda: lib.lumi_resize(ok, 8 * 8 * 4, 8, 8, 0, 4),
+        lambda: lib.lumi_resize(ok, 8 * 8 * 4, 0, 8, 4, 4),
+        lambda: lib.lumi_resize(ok, 8 * 8 * 4, 40000, 8, 4, 4),
+        lambda: lib.lumi_resize(ok, 8 * 8 * 4, 8, 8, 4, 0xFFFFFFFF),
+        lambda: lib.lumi_signature(None, 0, 8, 8, 4, 4),
+        lambda: lib.lumi_signature(ok, 8 * 8 * 4, 8, 8, 2000, 4),
+        lambda: lib.lumi_signature(ok, 8 * 8 * 4, 8, 8, 0, 4),
+        lambda: lib.lumi_window(None, 8, 8, 4, 4),
+        lambda: lib.lumi_window(0x7FFFFF0, 8, 8, 4, 4),  # no such window
+        lambda: lib.lumi_window(0x7FFFFF0, 8, 8, 16, 16),
+        lambda: lib.lumi_window(0x7FFFFF0, 0, 8, 4, 4),
+        lambda: lib.lumi_window(0x7FFFFF0, 40000, 40000, 4, 4),
+        lambda: lib.lumi_screen(0, 0, 0, 0, 0, 0),
     ):
         buf = call()
         assert not buf.ptr and buf.length == 0
-    lib.wf_free(fast._Buffer(None, 0))  # freeing nothing is fine
+    lib.lumi_free(fast._Buffer(None, 0))  # freeing nothing is fine
     out = (c.c_uint32 * 5)()
     sig = c.create_string_buffer(64)
     s = c.addressof(sig)
-    assert lib.wf_changes(None, s, 64, 8, 8, 28, out) == 0
-    assert lib.wf_changes(s, None, 64, 8, 8, 28, out) == 0
-    assert lib.wf_changes(s, s, 64, 8, 8, 28, None) == 0
-    assert lib.wf_changes(s, s, 63, 8, 8, 28, out) == 0
-    assert lib.wf_changes(s, s, 64, 8, 8, 256, out) == 0
-    assert lib.wf_changes(s, s, 64, 0, 8, 28, out) == 0
-    assert lib.wf_changes(s, s, 64, 8, 8, 28, out) == 1 and out[0] == 0
+    assert lib.lumi_changes(None, s, 64, 8, 8, 28, out) == 0
+    assert lib.lumi_changes(s, None, 64, 8, 8, 28, out) == 0
+    assert lib.lumi_changes(s, s, 64, 8, 8, 28, None) == 0
+    assert lib.lumi_changes(s, s, 63, 8, 8, 28, out) == 0
+    assert lib.lumi_changes(s, s, 64, 8, 8, 256, out) == 0
+    assert lib.lumi_changes(s, s, 64, 0, 8, 28, out) == 0
+    assert lib.lumi_changes(s, s, 64, 8, 8, 28, out) == 1 and out[0] == 0
 
 
 @native
@@ -493,8 +493,8 @@ def test_no_leaks_over_many_iterations(pattern_window):
         a, b = fast.signature(frame), fast.signature(other, (320, 180))
         fast.changes(a, b)
         fast.is_blank(frame)
-        lib.wf_resize(None, 0, 1, 1, 1, 1)  # failure paths free nothing and leak nothing
-        lib.wf_window(0x7FFFFF0, 100, 100, 50, 50)
+        lib.lumi_resize(None, 0, 1, 1, 1, 1)  # failure paths free nothing and leak nothing
+        lib.lumi_window(0x7FFFFF0, 100, 100, 50, 50)
 
     for _ in range(10):  # warm allocators, caches and the lazy GDI state
         work()
