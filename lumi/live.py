@@ -116,6 +116,8 @@ class Live:
                 target = next((t for t in win.windows() if t.hwnd == hwnd), None)
                 self.set_target(target)
         self.live = True
+        if hasattr(self, "prepare_voice"):
+            self.prepare_voice()
         # Overlap client startup with dictation. Never send audio during setup.
         if (
             self.client == CODEX

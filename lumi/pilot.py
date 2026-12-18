@@ -33,6 +33,11 @@ NAMED = {
 # Keys that change what is on screen, so pointer coordinates from the last
 # screenshot are no longer trustworthy afterwards.
 CALM_KEYS = {"shift", "ctrl+a", "ctrl+c", "home", "end", "left", "right", "backspace", "delete"}
+PASSWORD_NAV_KEYS = frozenset({"tab", "shift+tab", "escape", "up", "down", "left", "right"})
+IDE_PROCESSES = frozenset({
+    "code.exe", "cursor.exe", "windsurf.exe", "devenv.exe", "pycharm64.exe", "idea64.exe",
+})
+IDE_CHORDS = frozenset({"ctrl+`", "ctrl+shift+`", "ctrl+shift+p", "f1"})
 POINTS = {"move", "click", "double", "right", "drag", "scroll"}
 # Only things that are hard to undo. Ordinary clicks never prompt.
 RISK = re.compile(
@@ -269,7 +274,7 @@ def normalize_keys(keys):
     combo = "+".join(sorted(mods, key=["ctrl", "alt", "shift", "win"].index) + [last])
     held = set(parts)
     if (
-        ("win" in held and (held <= MODIFIERS or held & {"r", "x", "s", "q", "l", "f4"}))
+        ("win" in held and (held <= MODIFIERS or held & {"r", "x", "s", "q", "l", "e", "f4"}))
         or {"ctrl", "escape"} <= held or {"ctrl", "alt", "delete"} <= held
         or "f12" in held or ({"ctrl", "shift"} <= held and held & {"i", "j", "c", "k"})
     ):
@@ -480,12 +485,22 @@ class Scanner:
                 self.buf = [ch]
 
 
+def nav_only(action):
+    """True when a keyboard action sends only non-editing navigation keys."""
+    return action.verb in ("key", "keys") and all(k in PASSWORD_NAV_KEYS for k in action.text.split())
+
+
+def submitting_combo(combo):
+    """True when a single key or chord can submit a form, dialog or focused button."""
+    return combo.split("+")[-1] in ("enter", "space")
+
+
 def submitting(action):
     """True when keyboard input can submit a form, dialog or focused control."""
     if action.verb == "type":
         return "\n" in action.text or "\r" in action.text
     if action.verb in ("key", "keys"):
-        return bool({"enter", "ctrl+enter"} & set(action.text.split()))
+        return any(submitting_combo(k) for k in action.text.split())
     return False
 
 
@@ -495,7 +510,7 @@ def _confirm_word(label, context=""):
     return bool(("dialog" in label.casefold() or "dialog" in (context or "").casefold()) and DIALOG_WORD.search(label))
 
 
-def review_reason(action, control, *, full_trust=False, context=""):
+def review_reason(action, control, *, full_trust=False, context="", process="", opaque=False):
     """Why an action needs the user's OK, or "" for none."""
     if action.verb in SERVICES:
         args = json.loads(action.message or "{}")
@@ -528,14 +543,31 @@ def review_reason(action, control, *, full_trust=False, context=""):
         raise RuntimeError("That's a protected system tool. Please handle it yourself.")
     if action.risk == "confirm":
         return "Lumi flagged this as hard to undo."
-    if action.verb in ("move", "scroll", "wait", "switch"):
+    if action.verb in ("move", "scroll", "wait", "switch", "draw", "find", "recall", "source"):
         return ""
+    if action.verb in ("key", "keys") and {"shift+delete", "ctrl+shift+delete"} & set(action.text.split()):
+        return "This shortcut can permanently delete things."
+    proc = (process or "").strip().casefold()
+    if not proc and context:
+        head = context.split("•", 1)[0].strip().casefold()
+        if head in IDE_PROCESSES:
+            proc = head
+    if proc in IDE_PROCESSES:
+        if action.verb in ("key", "keys") and any(
+            k in IDE_CHORDS or k.split("+")[-1] == "f1" for k in action.text.split()
+        ):
+            return f"This shortcut opens a terminal or command palette in {proc}."
+        if action.verb in ("type", "key", "keys", "click", "double", "right", "drag"):
+            return f"Confirm acting in {proc} before Lumi touches your IDE."
+    if opaque and (
+        action.verb in ("type", "click", "double", "right", "drag")
+        or submitting(action)
+        or (action.verb in ("key", "keys") and not nav_only(action))
+    ):
+        return "This target is inside an embedded frame or closed shadow element that Lumi cannot inspect."
+    if HARD_RISK.search(control or "") or (action.verb not in SERVICES and HARD_RISK.search(action.text or "")):
+        return f"This looks like a “{(control or action.text)[:40]}” action."
     if full_trust:
-        # Personal Full Trust mode: only pause on payments/permanent loss.
-        if action.verb in ("key", "keys") and {"shift+delete", "ctrl+shift+delete"} & set(action.text.split()):
-            return "This shortcut can permanently delete things."
-        if HARD_RISK.search(control or "") or HARD_RISK.search(action.text or ""):
-            return f"This looks like a “{(control or action.text)[:40]}” action."
         return ""
     label = (control or "").strip()
     if action.verb in ("click", "double") and (RISK.search(label) or _confirm_word(label, context)):
@@ -545,8 +577,6 @@ def review_reason(action, control, *, full_trust=False, context=""):
             return f"This would submit “{label[:40]}”."
         if label.casefold() == "dialog" or (not label and SENSITIVE_CONTEXT.search(context or "")):
             return "This would submit an unlabeled control on a sensitive page."
-    if action.verb in ("key", "keys") and {"shift+delete", "ctrl+shift+delete"} & set(action.text.split()):
-        return "This shortcut can permanently delete things."
     return ""
 
 
@@ -618,7 +648,12 @@ class Task:
             raise RuntimeError("Another agent can only use Lumi’s browser.")
         local = act.verb in SERVICES or act.verb in ("wait", "remember", "checkin", "source", "recall", "setting")
         target = "" if local else desk.identify(view, act, self.stop)
-        reason = review_reason(act, target, full_trust=self.full_trust, context=getattr(view, "title", ""))
+        process = "" if local else getattr(desk, "target_process", "")
+        opaque = False if local else bool(getattr(desk, "target_opaque", False))
+        reason = review_reason(
+            act, target, full_trust=self.full_trust,
+            context=getattr(view, "title", ""), process=process, opaque=opaque,
+        )
         exact_note = act.verb == "remember" and literal and act.risk != "confirm"
         if reason and not exact_note and (review is None or review(view, act, target, reason) is not True):
             raise Stopped()

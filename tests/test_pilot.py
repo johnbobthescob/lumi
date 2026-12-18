@@ -653,3 +653,302 @@ def test_next_review_never_auto_accepts_with_countdown(monkeypatch):
     timer.assert_not_called()
     assert buttons == ["Go ahead", "Stop"]
     assert not ticket.approved and not ticket.decision.is_set()
+
+
+def test_h1_desktop_password_and_explorer_key_guards(monkeypatch):
+    import threading
+
+    from lumi import workspace
+
+    class FakeControl:
+        def __init__(self, name, role="EditControl", rid=(1, 1), password=False):
+            self.Name = name
+            self.ControlTypeName = role
+            self.AutomationId = ""
+            self.IsPassword = password
+            self._rid = rid
+
+        def GetRuntimeId(self):
+            return self._rid
+
+    # win+e is blocked in normalize_keys
+    with pytest.raises(ValueError, match="blocked"):
+        normalize_keys("win+e")
+    with pytest.raises(ValueError, match="blocked"):
+        parse_line({"do": "keys", "seq": ["win+e"]}, SIZE)
+
+    desk = object.__new__(workspace.Desktop)
+    desk.rect = (0, 0, 1920, 1080)
+    desk.main = True
+    desk.lent = None
+    desk._pending = None
+    desk.target_process = ""
+    desk.release = Mock()
+    desk.borrow = Mock()
+    desk.front = Mock()
+    desk.touched = Mock(return_value=False)
+
+    app_name = ["app.exe"]
+    focus_ctrl = [FakeControl("Password", password=True)]
+    monkeypatch.setattr(workspace, "safe_window", lambda hwnd: (app_name[0], "Window"))
+    monkeypatch.setattr(workspace.win.gui, "GetForegroundWindow", lambda: 100)
+    monkeypatch.setattr(workspace.win.gui, "GetWindowText", lambda hwnd: "Window")
+    monkeypatch.setattr(workspace.win.auto, "GetFocusedControl", lambda: focus_ctrl[0])
+    sent = []
+    monkeypatch.setattr(workspace, "press", lambda combo: sent.append(combo))
+    monkeypatch.setattr(workspace, "type_line", lambda text, stop, hwnd: sent.append(("type", text)))
+
+    view = View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 100, "app.exe • Window", {}, {})
+    stop = threading.Event()
+
+    # Password field refuses key, keys, ctrl+v, shift+insert and enter, while allowing navigation keys.
+    for body in (
+        {"do": "keys", "seq": ["h", "u", "n", "t", "e", "r", "2"]},
+        {"do": "key", "keys": "a"},
+        {"do": "key", "keys": "ctrl+v"},
+        {"do": "key", "keys": "shift+insert"},
+        {"do": "key", "keys": "enter"},
+    ):
+        act = parse_line(body, SIZE)
+        with pytest.raises(RuntimeError, match="password"):
+            desk.identify(view, act, stop)
+        with pytest.raises(RuntimeError, match="password"):
+            desk.execute(view, act, "", stop)
+    assert sent == []
+
+    for nav in ("tab", "shift+tab", "escape", "left", "right", "up", "down"):
+        act = parse_line({"do": "key", "keys": nav}, SIZE)
+        target = desk.identify(view, act, stop)
+        desk.execute(view, act, target, stop)
+    assert sent == ["tab", "shift+tab", "escape", "left", "right", "up", "down"]
+    sent.clear()
+
+    # Explorer Address bar refuses keys ["c", "m", "d", "enter"], ctrl+v, and alt+d.
+    app_name[0] = "explorer.exe"
+    focus_ctrl[0] = FakeControl("Address", role="EditControl", rid=(2, 1))
+    for body in (
+        {"do": "keys", "seq": ["c", "m", "d", "enter"]},
+        {"do": "key", "keys": "ctrl+v"},
+        {"do": "key", "keys": "alt+d"},
+    ):
+        act = parse_line(body, SIZE)
+        with pytest.raises(RuntimeError, match="address bar"):
+            desk.identify(view, act, stop)
+        with pytest.raises(RuntimeError, match="address bar"):
+            desk.execute(view, act, "Address", stop)
+    assert sent == []
+
+    # Explorer Search box still allows typing and Enter without review.
+    focus_ctrl[0] = FakeControl("Search Downloads", role="EditControl", rid=(2, 2))
+    ty = parse_line({"do": "type", "text": "invoice"}, SIZE)
+    t = desk.identify(view, ty, stop)
+    assert not review_reason(ty, t, process=desk.target_process)
+    desk.execute(view, ty, t, stop)
+    en = parse_line({"do": "key", "keys": "enter"}, SIZE)
+    t = desk.identify(view, en, stop)
+    assert not review_reason(en, t, process=desk.target_process)
+    desk.execute(view, en, t, stop)
+    assert sent == [("type", "invoice"), "enter"]
+
+
+def test_h2_space_shift_enter_and_hard_risk_in_standard_mode(monkeypatch):
+    import threading
+
+    from lumi import workspace
+
+    # space, shift+enter, keys ["tab", "space"] onto Pay now / Send / OK require review in Standard mode.
+    for act in (
+        Action("key", text="space"),
+        Action("key", text="shift+enter"),
+        Action("keys", text="tab space"),
+        Action("keys", text="tab shift+enter"),
+    ):
+        assert review_reason(act, "Pay now")
+        assert review_reason(act, "Send")
+        assert review_reason(act, "OK")
+        assert review_reason(act, "Delete forever")
+    # HARD_RISK applies to all non-passive verbs in Standard mode too, while passive verbs stay free.
+    assert review_reason(Action("right", point=(1, 1)), "Delete forever")
+    assert review_reason(Action("key", text="a"), "Pay now")
+    assert not review_reason(Action("scroll", point=(1, 1), number=-3), "Pay now")
+    assert not review_reason(Action("move", point=(1, 1)), "Pay now")
+
+    # Mid-sequence focus shift before space in Desktop._execute raises Changed without sending space.
+    class FakeControl:
+        def __init__(self, name, rid):
+            self.Name = name
+            self.ControlTypeName = "ButtonControl"
+            self.AutomationId = ""
+            self.IsPassword = False
+            self._rid = rid
+
+        def GetRuntimeId(self):
+            return self._rid
+
+    desk = object.__new__(workspace.Desktop)
+    desk.rect = (0, 0, 1920, 1080)
+    desk.main = True
+    desk.lent = None
+    desk._pending = None
+    desk.target_process = ""
+    desk.release = Mock()
+    desk.borrow = Mock()
+    desk.front = Mock()
+    desk.touched = Mock(return_value=False)
+
+    focus_ctrl = [FakeControl("Search", (1, 1))]
+    monkeypatch.setattr(workspace, "safe_window", lambda hwnd: ("app.exe", "Shop"))
+    monkeypatch.setattr(workspace.win.gui, "GetForegroundWindow", lambda: 100)
+    monkeypatch.setattr(workspace.win.gui, "GetWindowText", lambda hwnd: "Shop")
+    monkeypatch.setattr(workspace.win.auto, "GetFocusedControl", lambda: focus_ctrl[0])
+    sent = []
+
+    def fake_press(combo):
+        sent.append(combo)
+        if combo == "tab":
+            focus_ctrl[0] = FakeControl("Pay now", (1, 2))
+
+    monkeypatch.setattr(workspace, "press", fake_press)
+    view = View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 100, "app.exe • Shop", {}, {})
+    stop = threading.Event()
+    seq = parse_line({"do": "keys", "seq": ["tab", "space"]}, SIZE)
+    target = desk.identify(view, seq, stop)
+    with pytest.raises(Changed, match="Focus moved"):
+        desk.execute(view, seq, target, stop)
+    assert sent == ["tab"]
+
+
+def test_h3_ide_confirmation_required_even_in_full_trust(monkeypatch):
+    from lumi import workspace
+
+    for proc in ("code.exe", "cursor.exe", "windsurf.exe", "devenv.exe", "pycharm64.exe", "idea64.exe"):
+        for act in (
+            Action("type", text="print(1)"),
+            Action("key", text="ctrl+`"),
+            Action("key", text="ctrl+shift+p"),
+            Action("key", text="f1"),
+            Action("keys", text="ctrl+` enter"),
+            Action("click", point=(10, 10)),
+            Action("double", point=(10, 10)),
+        ):
+            assert review_reason(act, "Editor", process=proc)
+            assert review_reason(act, "Editor", full_trust=True, process=proc)
+        # Passive scrolling and moving in an IDE stay prompt-free.
+        assert not review_reason(Action("scroll", point=(10, 10), number=-5), "", process=proc)
+        assert not review_reason(Action("move", point=(10, 10)), "", process=proc)
+
+    # Desktop.identify exposes target_process so Task.authorize requires approval.
+    class FakeControl:
+        Name = "Editor"
+        ControlTypeName = "EditControl"
+        AutomationId = ""
+        IsPassword = False
+
+        def GetRuntimeId(self):
+            return (7, 1)
+
+    desk = object.__new__(workspace.Desktop)
+    desk.rect = (0, 0, 1920, 1080)
+    desk.main = True
+    desk.lent = None
+    desk._pending = None
+    desk.target_process = ""
+    desk.borrow = Mock()
+    desk.front = Mock()
+    monkeypatch.setattr(workspace, "safe_window", lambda hwnd: ("code.exe", "app.py - Visual Studio Code"))
+    monkeypatch.setattr(workspace.win.gui, "GetForegroundWindow", lambda: 100)
+    monkeypatch.setattr(workspace.win.gui, "GetWindowText", lambda hwnd: "app.py - Visual Studio Code")
+    monkeypatch.setattr(workspace.win.auto, "GetFocusedControl", lambda: FakeControl())
+
+    view = View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 100, "code.exe • app.py", {}, {})
+    task = Task("edit", CODEX, "terra", full_trust=True)
+    decline = Mock(return_value=False)
+    for body in ({"do": "type", "text": "x"}, {"do": "key", "keys": "ctrl+`"}):
+        with pytest.raises(Stopped):
+            task.authorize(desk, view, parse_line(body, SIZE), decline)
+    assert decline.call_count == 2
+
+
+def test_normal_use_stays_prompt_free():
+    # Typing in a search box, pressing Enter, tabbing between fields, scrolling, clicking ordinary links.
+    assert not review_reason(Action("type", text="rust async"), "Search", process="brave.exe")
+    assert not review_reason(Action("key", text="enter"), "Search", process="brave.exe")
+    assert not review_reason(Action("key", text="tab"), "Email", process="brave.exe")
+    assert not review_reason(Action("keys", text="tab tab"), "Username", process="brave.exe")
+    assert not review_reason(Action("scroll", point=(200, 200), number=-5), "", process="brave.exe")
+    assert not review_reason(Action("click", point=(200, 200)), "Documentation", process="brave.exe")
+
+
+def test_m1c_m1d_desktop_inspection_failure_and_glide_swap_fail_closed(monkeypatch):
+    import threading
+
+    from lumi import workspace
+
+    class FakeControl:
+        def __init__(self, name, rid=(1, 1)):
+            self.Name = name
+            self.ControlTypeName = "ButtonControl"
+            self.AutomationId = ""
+            self.IsPassword = False
+            self._rid = rid
+
+        def GetRuntimeId(self):
+            return self._rid
+
+    desk = object.__new__(workspace.Desktop)
+    desk.rect = (0, 0, 1920, 1080)
+    desk.main = True
+    desk.lent = None
+    desk._pending = None
+    desk.target_process = ""
+    desk.release = Mock()
+    desk.borrow = Mock()
+    desk.front = Mock()
+    desk.touched = Mock(return_value=False)
+
+    monkeypatch.setattr(workspace, "safe_window", lambda hwnd: ("app.exe", "Window"))
+    monkeypatch.setattr(workspace.win.user, "GetAncestor", lambda hwnd, flags: 100)
+    monkeypatch.setattr(workspace.win.gui, "WindowFromPoint", lambda xy: 100)
+    monkeypatch.setattr(workspace.win.gui, "GetForegroundWindow", lambda: 100)
+    monkeypatch.setattr(workspace.win.gui, "GetWindowText", lambda hwnd: "Window")
+
+    view = View(Image.new("RGB", SIZE), (0, 0, 1920, 1080), 100, "app.exe • Window", {}, {})
+    stop = threading.Event()
+    sent = []
+    monkeypatch.setattr(workspace.win, "send", lambda evs: sent.append(("send", evs)))
+
+    # M1c: UIA error or None on ControlFromPoint / GetFocusedControl fails closed for click/type/key/keys.
+    monkeypatch.setattr(workspace.win.auto, "ControlFromPoint", Mock(side_effect=OSError("UIA failed")))
+    with pytest.raises(RuntimeError, match="Cannot verify"):
+        desk.identify(view, parse_line({"do": "click", "x": 50, "y": 50}, SIZE), stop)
+    monkeypatch.setattr(workspace.win.auto, "ControlFromPoint", Mock(return_value=None))
+    with pytest.raises(RuntimeError, match="Cannot verify"):
+        desk.execute(view, parse_line({"do": "click", "x": 50, "y": 50}, SIZE), "", stop)
+
+    # Scrolling still works even if UIA ControlFromPoint fails.
+    scroll = parse_line({"do": "scroll", "x": 50, "y": 50, "amount": -3}, SIZE)
+    assert desk.identify(view, scroll, stop) == ""
+
+    monkeypatch.setattr(workspace.win.auto, "GetFocusedControl", Mock(side_effect=OSError("UIA failed")))
+    for body in ({"do": "type", "text": "x"}, {"do": "key", "keys": "enter"}, {"do": "keys", "seq": ["a"]}):
+        act = parse_line(body, SIZE)
+        with pytest.raises(RuntimeError, match="Cannot verify"):
+            desk.identify(view, act, stop)
+        with pytest.raises(RuntimeError, match="Cannot verify"):
+            desk.execute(view, act, "", stop)
+    assert sent == []
+
+    # M1d: target changing during glide is refused before SendInput.
+    ctrl = [FakeControl("Next", rid=(1, 1))]
+    monkeypatch.setattr(workspace.win.auto, "ControlFromPoint", lambda x, y: ctrl[0])
+
+    def swap_during_glide(xy, stop):
+        ctrl[0] = FakeControl("Delete forever", rid=(1, 2))
+
+    monkeypatch.setattr(workspace, "glide", swap_during_glide)
+    click = parse_line({"do": "click", "x": 50, "y": 50}, SIZE)
+    target = desk.identify(view, click, stop)
+    assert target == "Next"
+    with pytest.raises(Changed, match="target changed"):
+        desk.execute(view, click, target, stop)
+    assert sent == []

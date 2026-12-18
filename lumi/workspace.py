@@ -20,8 +20,18 @@ from .apps import process_path
 from .fast import downscale, is_blank, visibly_different
 from .freefall.gate import diff_score, thumbnail
 from .navigation import checked_url
-from .pilot import PROTECTED, Changed
+from .pilot import (
+    IDE_PROCESSES,
+    PASSWORD_NAV_KEYS,
+    PROTECTED,
+    Changed,
+    nav_only,
+    submitting_combo,
+)
 from .providers import check
+
+_EXPLORER_ADDRESS_KEYS = frozenset({"alt+d", "ctrl+l", "f4"})
+_FOCUS_SHIFT_KEYS = frozenset({"tab", "shift+tab", "escape", "alt+d", "ctrl+l", "f4", "f6"})
 
 BROWSERS = {
     "brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "vivaldi.exe",
@@ -231,11 +241,14 @@ def _uia_prop(item, attr, default=""):
 
 def _control_info(item, hwnd=0, app="", title=""):
     if not item:
-        return hwnd, app, title, "", "", "", None, False
+        raise RuntimeError("Cannot verify the target control.")
     name = str(_uia_prop(item, "Name")).strip()[:150]
     role = str(_uia_prop(item, "ControlTypeName") or _uia_prop(item, "ControlType"))
     auto_id = str(_uia_prop(item, "AutomationId")).strip()[:80]
-    password = bool(_uia_prop(item, "IsPassword", False))
+    try:
+        password = bool(getattr(item, "IsPassword", False))
+    except (OSError, COMError) as exc:
+        raise RuntimeError("Cannot verify the target control.") from exc
     rid = None
     get_rid = getattr(item, "GetRuntimeId", None)
     if callable(get_rid):
@@ -264,6 +277,7 @@ class Desktop:
         self.prefer = ""  # the last thing found; listed first in the next look
         self.lent = None  # the user's window while a keyboard step borrows focus
         self._pending = None
+        self.target_process = ""
 
     def grab(self):
         image = ImageGrab.grab(bbox=self.rect, all_screens=not self.main)
@@ -397,8 +411,10 @@ class Desktop:
         app, title = safe_window(hwnd)
         try:
             item = win.auto.ControlFromPoint(*xy)
-        except (OSError, COMError):
-            item = None
+        except (OSError, COMError) as exc:
+            raise RuntimeError("Cannot verify the target control.") from exc
+        if item is None:
+            raise RuntimeError("Cannot verify the target control.")
         return _control_info(item, hwnd, app, title)
 
     def _focused_info(self):
@@ -409,8 +425,10 @@ class Desktop:
             title = ""
         try:
             item = win.auto.GetFocusedControl()
-        except (OSError, COMError):
-            item = None
+        except (OSError, COMError) as exc:
+            raise RuntimeError("Cannot verify the focused control.") from exc
+        if item is None:
+            raise RuntimeError("Cannot verify the focused control.")
         return _control_info(item, hwnd, app, title)
 
     def _verify_point(self, view, act, expected, pending):
@@ -423,13 +441,21 @@ class Desktop:
             if label != expected:
                 raise Changed("The target changed before clicking. Look again.")
 
+    def _check_focus_policy(self, act, info):
+        if info[7] and (act.verb == "type" or (act.verb in ("key", "keys") and not nav_only(act))):
+            raise RuntimeError("That's a password field. The user must type it themselves.")
+        if info[1] == "explorer.exe":
+            if act.verb == "type" and "search" not in info[3].casefold():
+                raise RuntimeError("Typing into Explorer's address bar is disabled. Use open or click instead.")
+            if act.verb in ("key", "keys"):
+                if _EXPLORER_ADDRESS_KEYS & set(act.text.split()):
+                    raise RuntimeError("Explorer's address bar is disabled. Use open or click instead.")
+                if "search" not in info[3].casefold() and not nav_only(act):
+                    raise RuntimeError("Typing into Explorer's address bar is disabled. Use open or click instead.")
+
     def _verify_focus(self, act, expected, pending):
         info = self._focused_info()
-        if act.verb == "type":
-            if info[7]:
-                raise RuntimeError("That's a password field. The user must type it themselves.")
-            if info[1] == "explorer.exe" and "search" not in info[3].casefold():
-                raise RuntimeError("Typing into Explorer's address bar is disabled. Use open or click instead.")
+        self._check_focus_policy(act, info)
         if pending is not None:
             if info != pending:
                 raise Changed("Focus changed before keyboard input. Look again.")
@@ -441,6 +467,7 @@ class Desktop:
         """Name what the action will touch. Raise if it must not happen."""
         check(stop)
         self._pending = None
+        self.target_process = ""
         if act.verb == "switch":
             item = view.windows.get(act.number)
             if not item or not win.gui.IsWindow(item.hwnd):
@@ -456,22 +483,29 @@ class Desktop:
                 raise RuntimeError("No exact match in installed apps.")
             return "Start menu: " + entry[0]
         if act.point:
+            if act.verb in ("move", "scroll"):
+                for p in (act.point, act.end):
+                    if p:
+                        xy = view.position(p)
+                        if not inside(self.rect, *xy):
+                            raise Changed("That point is off the screen.")
+                        safe_window(win.user.GetAncestor(win.gui.WindowFromPoint(xy), 2))
+                return ""
             infos = tuple(self._point_info(view.position(p)) for p in (act.point, act.end) if p)
             self._pending = (act, infos)
+            self.target_process = next((i[1] for i in infos if i[1] in IDE_PROCESSES), infos[0][1] if infos else "")
             return " → ".join(info[3][:120] for info in infos)
         self.borrow(stop)
         self.front(stop)
         if act.verb == "go":
             _hwnd, app = self.foreground()
+            self.target_process = app
             if app not in BROWSERS:
                 raise RuntimeError("No browser is in front. Open or switch to one first.")
             return "Address bar"
         info = self._focused_info()
-        if act.verb == "type":
-            if info[7]:
-                raise RuntimeError("That's a password field. The user must type it themselves.")
-            if info[1] == "explorer.exe" and "search" not in info[3].casefold():
-                raise RuntimeError("Typing into Explorer's address bar is disabled. Use open or click instead.")
+        self.target_process = info[1]
+        self._check_focus_policy(act, info)
         self._pending = (act, info)
         return info[3]
 
@@ -575,8 +609,17 @@ class Desktop:
                     raise Changed(f"You used the mouse or keyboard after {i} of {len(combos)} keys, so I paused.")
                 if win.gui.GetForegroundWindow() != hwnd:
                     raise RuntimeError(f"Focus moved after {i} of {len(combos)} keys, so I stopped.")
-                if i > 0 and combo in ("enter", "ctrl+enter") and self._focused_info() != info:
-                    raise Changed("Focus moved before submitting. Look again.")
+                if i > 0 and (
+                    submitting_combo(combo)
+                    or (combo not in PASSWORD_NAV_KEYS and any(c in _FOCUS_SHIFT_KEYS for c in combos[:i]))
+                ):
+                    cur = self._focused_info()
+                    if cur[7] and combo not in PASSWORD_NAV_KEYS:
+                        raise RuntimeError("That's a password field. The user must type it themselves.")
+                    if cur[1] == "explorer.exe" and "search" not in cur[3].casefold() and combo not in PASSWORD_NAV_KEYS:
+                        raise RuntimeError("Typing into Explorer's address bar is disabled. Use open or click instead.")
+                    if submitting_combo(combo) and cur != info:
+                        raise Changed("Focus moved before submitting. Look again.")
                 press(combo)
                 if act.number and i < len(combos) - 1:
                     stop.wait(act.number / 1000)
@@ -595,6 +638,8 @@ class Desktop:
             return ""
         check(stop)
         safe_window(win.user.GetAncestor(win.gui.WindowFromPoint(xy), 2))
+        if act.verb in ("click", "double", "right", "drag"):
+            self._verify_point(view, act, expected, pending)
         if act.verb == "drag":
             win.send([win.mouse(2)])
             try:
