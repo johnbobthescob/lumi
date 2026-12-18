@@ -5,7 +5,7 @@ import logging
 import pytest
 
 from lumi import log, source
-from lumi.pilot import PROTOCOL, Task, parse_line
+from lumi.pilot import PROTOCOL, Action, Task, parse_line
 from lumi.providers import CODEX
 
 
@@ -59,12 +59,28 @@ def test_what_it_read_is_sent_once_with_the_next_prompt():
     assert "drive.py ..." not in task.prompt(View(), False)
 
 
-def test_steps_are_logged_without_typed_text(tmp_path, caplog):
-    task = Task("write my password", CODEX, None)
-    task.history = ['type "hunter2 secret" ok', "click 10 20 ok"]
+def test_steps_are_logged_without_bodies(monkeypatch, caplog):
+    task = Task("private request", CODEX, None)
+    task.history = [
+        'type "private text" ok', "click 10 20 ok", 'Skipped type "private skipped" (screen changed)',
+        'The user added while you were working: "private follow-up"', 'go "https://private/?key=x#x" ok',
+        'build {"request":"private code"} ok', 'download {"urls":["private"]} failed: private',
+        'saved note (private) ok', 'Rejected: private', 'No visible screen change after type "private"',
+    ]
+    monkeypatch.setattr(task, "_run", lambda *_: Action("done", message="private reply"))
     with caplog.at_level(logging.INFO, logger="lumi"):
-        task.log_steps()
-    assert "hunter2" not in caplog.text and "type (16 chars) ok" in caplog.text and "click 10 20 ok" in caplog.text
+        task.run(object(), None, None)
+    assert "private" not in caplog.text
+    assert "type ok" in caplog.text and "click ok" in caplog.text and "Skipped type" in caplog.text
+    assert "Follow-up received" in caplog.text and "build ok" in caplog.text and "download failed" in caplog.text
+
+    def fail(*args):
+        raise ValueError("private provider response")
+
+    monkeypatch.setattr(task, "_run", fail)
+    with pytest.raises(ValueError):
+        task.run(object(), None, None)
+    assert "ValueError" in caplog.text and "private" not in caplog.text
 
 
 def test_the_log_file_is_set_up_once(tmp_path, monkeypatch):
@@ -72,12 +88,21 @@ def test_the_log_file_is_set_up_once(tmp_path, monkeypatch):
     import threading
 
     monkeypatch.setattr(log.log, "handlers", [])
+    monkeypatch.setattr(log.log, "propagate", True)
+    monkeypatch.setattr(log.log, "level", logging.INFO)
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)  # setup() replaces these
     monkeypatch.setattr(threading, "excepthook", threading.excepthook)
     log.setup(tmp_path / "lumi.log")
     log.setup(tmp_path / "other.log")
     log.log.info("hello")
+    log.log.info("url %s", "https://secret@host/page?secret#secret")
+    try:
+        raise RuntimeError("secret text")
+    except RuntimeError as exc:
+        log.log.exception("failure: %s", exc)
     for handler in log.log.handlers:
         handler.close()
-    assert "hello" in (tmp_path / "lumi.log").read_text(encoding="utf-8")
+    data = (tmp_path / "lumi.log").read_text(encoding="utf-8")
+    assert "hello" in data and "https://host/page" in data and "RuntimeError" in data
+    assert "secret" not in data
     assert not (tmp_path / "other.log").exists()

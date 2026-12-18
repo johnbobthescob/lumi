@@ -5,18 +5,14 @@ call sync() after a command's reply. Never read the socket inside event().
 Use a fresh instance per attachment. since is Unix time in seconds.
 """
 
-import re
 import time
 from collections import Counter, OrderedDict, deque
 from urllib.parse import urlsplit
 
 from .log import log, short
+from .log import redact as _clean
 
 _DOMAINS = ("Network", "Runtime", "Log", "Performance")
-_SECRET = re.compile(
-    r"""(?ix)\b(?:[\w-]*(?:authorization|cookie|token|api[-_]?key|secret|password|session|signature)|"""
-    r"""bearer|basic|key|auth)\b["']?\s*(?:[:=]\s*|\s+).+"""
-)
 
 
 def _origin(url):
@@ -30,18 +26,6 @@ def _origin(url):
         return parts.scheme, parts.hostname, port
     except ValueError:
         return None
-
-
-def _clean(value):
-    # Drop query strings, fragments, URL credentials and credential-bearing
-    # header lines even when a console message quotes the offending request.
-    text = str(value)[:4096]
-    text = re.sub(r"(?i)(//)[^/\s?#]*@", r"\1", text)
-    text = re.sub(r"[?#]\S*", "", text)
-    text = re.sub(r"(?i)\b(?:data|blob):\S+", "[redacted]", text)
-    text = re.sub(r"(?i)(/(?:token|reset|invite|auth|secret)/)[^/\s]+", r"\1[redacted]", text)
-    text = re.sub(r"[\w-]{32,}", "[redacted]", text)
-    return short(_SECRET.sub("[redacted]", text), 200)
 
 
 def _location(data):

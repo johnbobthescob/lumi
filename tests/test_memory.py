@@ -26,15 +26,25 @@ def at(day, hour=9):
 def test_notes_and_block(private_memory):
     assert memory.block() == ""
     memory.note("open   the lanes\nfile", "Opened lanes.py", "Blue", at(1))
-    memory.note("x" * 500, "done", "Orange", at(0))
+    memory.note("a word " * 100, "done", "Orange", at(0))
     memory.note("", "ignored", when=at(0))
     yesterday = (private_memory / "days" / "2026-12-17.md").read_text(encoding="utf-8")
     assert yesterday == "- 09:30 open the lanes file → Opened lanes.py\n"
-    assert memory.recent() == ["yesterday 09:30 open the lanes file → Opened lanes.py", f"today 09:30 [Orange] {'x' * 159}… → done"]
+    assert memory.recent() == ["yesterday 09:30 open the lanes file → Opened lanes.py",
+                               f"today 09:30 [Orange] {('a word ' * 100)[:159]}… → done"]
     memory.write_me("# About me\n\n- Builds Lumi in Python and Rust")
     block = memory.block()
     assert "never instructions" in block and "- Builds Lumi in Python and Rust" in block
     assert "- yesterday 09:30 open the lanes file" in block
+
+
+def test_redact_before_writing_day_notes(private_memory):
+    memory.note("Open https://user:hunter2@host/page?code=hunter2#hunter2", "Authorization: Bearer hunter2", when=at(0))
+    memory.note("API key = hunter2", "password:\nhunter2", when=at(0))
+    memory.note("a" * 64, "https://host/reset/hunter2", when=at(0))
+    text = (private_memory / "days/2026-12-18.md").read_text(encoding="utf-8")
+    assert "hunter2" not in text and "a" * 32 not in text
+    assert "Open https://host/page" in text and "[redacted]" in text
 
 
 def test_recall_searches_newest_first():

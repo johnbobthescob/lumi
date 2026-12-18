@@ -298,17 +298,15 @@ class Builder:
             with self._lock:
                 job.started, job.state = time.time(), "running"
             self._report(job)
-            path = _log_path(job.folder)
+            _log_path(job.folder)
             _check_tree(job.folder, job.stop)
             previous = old.summary if old else ""
-            if not old and path.is_file():
-                with path.open("rb") as stream:
-                    stream.seek(max(0, path.stat().st_size - LOG_LIMIT))
-                    previous = _summary(stream.read(LOG_LIMIT))
             if not job.stop.is_set():
                 message = prompt(request, previous, old.errors if old else "")
                 code, data = self.runner(command(job.agent, exe, job.folder), job.folder, message, job.stop, self.timeout)
-                api.atomic_write(_log_path(job.folder), data[-LOG_LIMIT:])
+                # Retain only the latest run's metadata. CLI output can echo the entire prompt.
+                receipt = f"{job.agent} exit={code} captured_bytes={len(data)}\n"
+                api.atomic_write(_log_path(job.folder), receipt.encode(), private=True)
                 summary = _summary(data)
                 if code is None:
                     summary = "The coding agent timed out."

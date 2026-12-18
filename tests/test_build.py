@@ -146,7 +146,9 @@ def test_follow_up_summary_errors_and_log(manager):
     assert json.loads(message.splitlines()[-1]) == {"request": request}
     for phrase in ("self-contained", "index.html", "README.md", "one-line summary", "No build step", "No network installs"):
         assert phrase in message
-    assert (folder / ".lumi/build.log").read_bytes().endswith(b"Built the game.\n\n")
+    log = folder / ".lumi/build.log"
+    assert log.read_text().startswith("codex exit=0 captured_bytes=")
+    assert "Built the game" not in log.read_text() and "progress" not in log.read_text()
     job.errors = "console error: syntax error"
     manager.runner.return_value = (0, b"x" * (build.LOG_LIMIT + 1))
     next_job = manager.start("", "fix the errors", "claude")
@@ -156,7 +158,7 @@ def test_follow_up_summary_errors_and_log(manager):
         "request": "fix the errors", "previous_summary": job.summary, "diagnostics": job.errors,
     }
     assert len(next_job.summary) == 300
-    assert (folder / ".lumi/build.log").stat().st_size == build.LOG_LIMIT
+    assert log.read_text() == f"claude exit=0 captured_bytes={build.LOG_LIMIT + 1}\n"
     assert manager.board.summary() == "Claude in snake-game is done."
 
 

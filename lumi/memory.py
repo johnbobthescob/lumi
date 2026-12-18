@@ -25,6 +25,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from .log import redact
+
 _lock = threading.RLock()
 
 MAX_ME = 2000  # characters of me.md the model sees every chat
@@ -71,11 +73,6 @@ def _today():
     return dt.date.today()
 
 
-def _clean(text, limit):
-    text = " ".join(str(text).split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
 def _write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".tmp") as f:
@@ -102,7 +99,7 @@ def write_me(text):
 def note(request, reply, lane="", when=None):
     """Add one line for a finished task to today's notes. Never raises."""
     when = when or dt.datetime.now()
-    request, reply = _clean(request, MAX_LINE), _clean(reply, MAX_LINE)
+    request, reply = redact(request, MAX_LINE), redact(reply, MAX_LINE)
     if not request:
         return
     who = f" [{lane}]" if lane and lane != "Blue" else ""

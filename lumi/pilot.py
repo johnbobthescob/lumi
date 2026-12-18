@@ -49,7 +49,6 @@ PROTECTED = re.compile(
     re.IGNORECASE,
 )
 UNSAFE_URL = re.compile(r"^(?!https?://)[a-z][\w+.-]*:(?!\d)|^\\\\|^[a-z]:[\\/]|^shell:|\s", re.IGNORECASE)
-TYPED = re.compile(r'^type ("(?:[^"\\]|\\.)*")')
 APP_NAME = re.compile(r"[\w .&()+'-]{1,60}")
 # Brief conversational reactions that don't need a fresh vision screenshot on turn 0.
 CHAT_ONLY = re.compile(
@@ -653,9 +652,9 @@ class Task:
         threading.Thread(target=produce, daemon=True).start()
 
     def run(self, desk, report, review):
-        from .log import log, short
+        from .log import log
 
-        log.info("Task %r (%s, %s, %s)", short(self.text), self.client, self.model or "default", type(desk).__name__)
+        log.info("Task started (%s, %s)", self.client, type(desk).__name__)
         self.logged = 0
         started = time.time()
         try:
@@ -666,7 +665,7 @@ class Task:
             raise
         except Exception as exc:
             self.log_steps()
-            log.warning("Ended with an error: %s", short(exc, 400), exc_info=not isinstance(exc, RuntimeError))
+            log.warning("Task failed (%s)", type(exc).__name__)
             raise
         self.log_steps()
         if result.verb == "done" and hasattr(desk, "devcheck") and not self.stop.is_set():
@@ -677,15 +676,15 @@ class Task:
                 summary = ""
             if summary:
                 result = replace(result, message=f"{result.message} {summary}")
-        log.info("Done (%s): %s", result.verb, short(result.message))
+        log.info("Done (%s)", result.verb)
         return result
 
     def log_steps(self):
         """Log what happened since the last call; typed text stays out of the log."""
-        from .log import log, short
+        from .log import log, step_metadata
 
         for line in self.history[getattr(self, "logged", 0):]:
-            log.info("  %s", short(TYPED.sub(lambda m: f"type ({len(m.group(1))} chars)", line), 300))
+            log.info("  %s", step_metadata(line))
         self.logged = len(self.history)
 
     def _run(self, desk, report, review):
