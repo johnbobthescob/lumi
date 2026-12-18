@@ -19,6 +19,18 @@ CLIENTS = {CODEX: "codex", CLAUDE: "claude"}
 HIDDEN = sp.CREATE_NO_WINDOW
 
 
+def codex_restrictions(*, writer=False):
+    """Shared CLI limits for the planner, app server and project writer."""
+    args = ["-c", 'web_search="disabled"', "-c", "sandbox_workspace_write.network_access=false", "-c", "mcp_servers={}"]
+    disabled = ["hooks", "plugins", "apps", "multi_agent", "multi_agent_v2", "computer_use",
+                "browser_use", "browser_use_external", "browser_use_full_cdp_access", "in_app_browser"]
+    if not writer:
+        disabled += ["shell_tool", "unified_exec", "image_generation"]
+    for feature in disabled:
+        args += ["--disable", feature]
+    return args
+
+
 class Stopped(Exception):
     pass
 
@@ -67,6 +79,7 @@ def account(client):
         p = sp.run(
             [executable(client), *args],
             capture_output=True,
+            check=False,
             timeout=12,
             creationflags=HIDDEN,
             stdin=sp.DEVNULL,
@@ -149,14 +162,7 @@ def ask(client, prompt, image, stop: Event, model=""):
                 "--ignore-user-config",
                 "--sandbox",
                 "read-only",
-                "--disable",
-                "shell_tool",
-                "--disable",
-                "unified_exec",
-                "--disable",
-                "image_generation",
-                "-c",
-                'web_search="disabled"',
+                *codex_restrictions(),
                 "-c",
                 'model_reasoning_effort="low"',
                 *model_arg,

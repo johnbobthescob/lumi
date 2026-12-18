@@ -1,3 +1,6 @@
+from itertools import pairwise
+from pathlib import Path
+from threading import Event
 from unittest.mock import Mock
 
 import pytest
@@ -35,3 +38,28 @@ def test_npm_install_after_start(tmp_path, monkeypatch):
     binary.parent.mkdir(parents=True)
     binary.touch()
     assert p.executable(p.CODEX) == str(binary)
+
+
+def test_read_only_codex_clients_disable_external_tools(monkeypatch):
+    from lumi import codex
+
+    calls = []
+
+    def answer(args, message, folder, stop):
+        calls.append(args)
+        (Path(folder) / "answer.txt").write_text("ok")
+
+    monkeypatch.setattr(p, "executable", lambda _: "fake")
+    monkeypatch.setattr(codex, "executable", lambda _: "fake")
+    monkeypatch.setattr(p, "communicate", answer)
+    monkeypatch.setattr(codex.sp, "Popen", lambda args, **kw: calls.append(args) or Mock(stdout=[]))
+    assert p.ask(p.CODEX, "hello", None, Event()) == "ok"
+    server = codex.Server()
+    server.launch()
+    server.folder.cleanup()
+    assert len(calls) == 2
+    for args in calls:
+        disabled = {b for a, b in pairwise(args) if a == "--disable"}
+        assert {"multi_agent", "multi_agent_v2", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
+                "computer_use", "in_app_browser", "shell_tool", "unified_exec", "plugins", "hooks", "apps"} <= disabled
+        assert 'web_search="disabled"' in args and "sandbox_workspace_write.network_access=false" in args

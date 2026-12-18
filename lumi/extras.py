@@ -556,14 +556,13 @@ class Extras:
         return self.builder.status(project)
 
     def _open_build(self, project=""):
-        name, target = self.builder.open_target(project)
-        if target is None:
-            return "No built project found to open yet."
-        try:
-            os.startfile(target)
-        except OSError:
-            return f"Couldn't open {name}."
-        return f"Opened {name} ({target.name})."
+        from . import screens
+
+        job = self.builder.preview_job(project)
+        if job is None:
+            return "No completed web preview found."
+        self.light.submit(self._preview_build, job, self.settings.value("screen", screens.MAIN))
+        return f"Opening {job.project} in Lumi's browser."
 
     def svc_build(self, args, lane=PRIMARY):
         from . import build
@@ -607,12 +606,6 @@ class Extras:
             screen = self.settings.value("screen", screens.MAIN)
             self.say_extra(f"Your {name} is ready. I'm opening it in my browser.")
             self.light.submit(self._preview_build, job, screen)
-        elif (job.folder / "index.html").is_file():
-            try:
-                os.startfile(job.folder / "index.html")
-                self.say_extra(f"Your {name} is ready. I've opened it for you.")
-            except OSError:
-                self.say_extra(f"Your {name} is ready in Lumi Projects. Open it from Coding agents in the tray.")
         else:
             self.say_extra(f"Your {name} is ready in Lumi Projects. Open it from Coding agents in the tray.")
 
