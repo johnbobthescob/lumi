@@ -5,7 +5,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 
 from . import desktop as win
 from . import screens, talk
@@ -15,6 +15,7 @@ from .codex import Conversation
 from .config import ALONGSIDE, BROWSER_MODE, SCREEN_MODE
 from .listen import ready as speech_ready
 from .listen import warm as warm_speech
+from .log import log
 from .overlay import GREEN
 from .pilot import PROTOCOL, Task, countdown
 from .plan import DRIVE
@@ -275,6 +276,10 @@ class Drive:
             self.steering.set()
             self.steering = None
 
+    def rearm_steering(self, task):
+        if self.driving is task and not task.stop.is_set() and self.steering is None:
+            self.listen_while_driving(task)
+
     def redirect_drive(self, task, token, value):
         if token is self.listening:
             self.transcript(token, value, None if value else RuntimeError("Microphone interrupted."))
@@ -289,8 +294,18 @@ class Drive:
             self.listen_while_driving(task)  # that was Windfall's own voice
             return
         if not value:
-            self.pill.status("Mic waiting", True)
+            # The mic dropped (a device change, a recognizer hiccup). Listen
+            # again by itself a few times, so a correction is never ignored.
+            tries = getattr(task, "mic_tries", 0) + 1
+            task.mic_tries = tries
+            log.info("Mid-task microphone stopped (try %d)", tries)
+            if tries <= 3:
+                self.pill.status("Reconnecting mic…", True)
+                QTimer.singleShot(500 * tries, lambda: self.rearm_steering(task))
+            else:
+                self.pill.status("Mic waiting · Esc ×2 stops", True)
             return
+        task.mic_tries = 0
         if not isinstance(value, str) or is_stop(value):
             # Audio for the model, or an explicit stop: end this task.
             task.stop.set()
@@ -344,7 +359,6 @@ class Drive:
             d.info(detail)
         d.info(ticket.action.describe())
         if ticket.seconds:
-            from PySide6.QtCore import QTimer
 
             left = [ticket.seconds]
             go = button(f"Do it now ({left[0]})", d.accept, "", "primary")

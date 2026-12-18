@@ -26,6 +26,13 @@ if __name__ == "__main__":
         native = ["--add-data", "windfall/bin/windfall_hooks.dll;windfall/bin"]
     else:
         print("cargo not found: building without the Rust input hooks")
+    # A read-only copy of the source, so Windfall can answer questions about itself.
+    source = Path("build/source")
+    shutil.rmtree(source, ignore_errors=True)
+    for path in [*Path("windfall").rglob("*"), Path("README.md")]:
+        if path.is_file() and path.suffix in {".py", ".md", ".rs", ".toml", ".txt"} and "__pycache__" not in path.parts:
+            (source / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, source / path)
     app = QApplication([])
     if not logo().pixmap(128, 128).save("Windfall.ico"):
         raise RuntimeError("Could not save icon.")
@@ -51,6 +58,8 @@ if __name__ == "__main__":
             "sherpa_onnx",
             "--add-data",
             "windfall/freefall/LICENSE;windfall/freefall",
+            "--add-data",
+            f"{source};source",
             *native,
             "--exclude-module",
             "PySide6.QtQml",

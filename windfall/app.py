@@ -1170,6 +1170,11 @@ def migrate_settings(settings):
 
 
 def main():
+    from . import __version__
+    from .log import log, setup
+
+    setup()
+    log.info("Windfall %s started", __version__)
     app = QApplication(sys.argv)
     app.setApplicationName("Windfall")
     app.setQuitOnLastWindowClosed(False)
