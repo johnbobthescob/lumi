@@ -471,3 +471,44 @@ def test_exact_note_once_from_user_only(view, monkeypatch):
     with pytest.raises(Stopped):
         task.run(FakeDesk(view), Mock(), None)
     saved.assert_called_once_with("[user said] call me Sam", "")
+
+
+@pytest.mark.parametrize("combo", [
+    "win", "win+win", "win+s", "win+q", "ctrl+escape", "control+shift+esc", "shift+win+r",
+    "ctrl+win+r", "alt+windows+r", "win+alt+x", "shift+win+s", "alt+win+q", "ctrl+win+l",
+    "alt+win+f4", "f12", "ctrl+shift+i", "ctrl+shift+j", "shift+alt+ctrl+j",
+])
+def test_launcher_and_devtools_chords_are_blocked_in_sequences(combo):
+    with pytest.raises(ValueError, match="blocked"):
+        parse_line({"do": "keys", "seq": ["down", combo]}, SIZE)
+
+
+@pytest.mark.parametrize("tool", [
+    "pwsh", "wt", "wsl", "bash", "git-bash", "mintty", "wezterm-gui", "alacritty", "python",
+    "node", "mshta", "cscript", "wscript", "rundll32", "msiexec", "conhost", "1password", "bitwarden", "keepass",
+])
+def test_protected_apps_cannot_be_launched_or_driven(tool):
+    from lumi import launcher, workspace
+
+    assert tool + ".exe" in workspace.BLOCKED_PROCESSES
+    with pytest.raises(ValueError):
+        parse_line({"do": "open", "app": tool}, SIZE)
+    assert launcher.find("Friendly", [("Friendly", "C:\\Apps\\" + tool + ".exe")]) is None
+
+
+def test_launcher_requires_exact_match_and_never_types_into_search(monkeypatch):
+    from lumi import launcher, workspace
+
+    assert launcher.find("Paint", [("Paint Pro", "paint.exe")]) is None
+    assert launcher.find("Paint", [("Paint", "one"), ("Paint", "two")]) is None
+    desktop = object.__new__(workspace.Desktop)
+    desktop.launch_indexed = Mock(side_effect=OSError)
+    monkeypatch.setattr(launcher, "find", Mock(side_effect=[None, ("Paint", "paint.exe")]))
+    monkeypatch.setattr(workspace, "chord", Mock())
+    monkeypatch.setattr(workspace, "type_line", Mock())
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            desktop.launch("Paint", Mock())
+    workspace.chord.assert_not_called()
+    workspace.type_line.assert_not_called()
+    assert workspace.SEARCH_HOSTS <= workspace.BLOCKED_PROCESSES

@@ -29,7 +29,6 @@ NAMED = {
     "volumeup", "volumedown", "volumemute", "=", "-", "[", "]", ";", "'", ",", ".", "/", "\\", "`",
     *(f"f{i}" for i in range(1, 13)),
 }
-BLOCKED_KEYS = {"win+r", "win+x", "ctrl+alt+delete", "ctrl+shift+escape", "win+l", "alt+f4+win"}
 # Keys that change what is on screen, so pointer coordinates from the last
 # screenshot are no longer trustworthy afterwards.
 CALM_KEYS = {"shift", "ctrl+a", "ctrl+c", "home", "end", "left", "right", "backspace", "delete"}
@@ -45,7 +44,9 @@ HARD_RISK = re.compile(
     re.IGNORECASE,
 )
 PROTECTED = re.compile(
-    r"\b(powershell|cmd|cmd\.exe|command prompt|terminal|regedit|registry editor|windows security|credential manager|run as administrator|task manager|password manager|bitlocker|authentication code|remote desktop)\b",
+    r"\b(pwsh|wt|wsl|bash|git[- ]bash|mintty|wezterm(?:-gui)?|alacritty|pythonw?(?:\d+(?:\.\d+)*)?|node|"
+    r"mshta|cscript|wscript|rundll32|msiexec|conhost|1password|bitwarden|keepass(?:xc)?|"
+    r"powershell|cmd|cmd\.exe|command prompt|terminal|regedit|registry editor|windows security|credential manager|run as administrator|task manager|password manager|bitlocker|authentication code|remote desktop)\b",
     re.IGNORECASE,
 )
 UNSAFE_URL = re.compile(r"^(?!https?://)[a-z][\w+.-]*:(?!\d)|^\\\\|^[a-z]:[\\/]|^shell:|\s", re.IGNORECASE)
@@ -261,7 +262,12 @@ def normalize_keys(keys):
     if not (last in NAMED or last in MODIFIERS or re.fullmatch(r"[a-z0-9]", last)):
         raise ValueError(f"Unknown key {last}.")
     combo = "+".join(sorted(mods, key=["ctrl", "alt", "shift", "win"].index) + [last])
-    if combo in BLOCKED_KEYS or combo.startswith("win+r"):
+    held = set(parts)
+    if (
+        ("win" in held and (held <= MODIFIERS or held & {"r", "x", "s", "q", "l", "f4"}))
+        or {"ctrl", "escape"} <= held or {"ctrl", "alt", "delete"} <= held
+        or "f12" in held or ({"ctrl", "shift"} <= held and held & {"i", "j", "c", "k"})
+    ):
         raise ValueError("That shortcut is blocked. Use open instead.")
     return combo
 
@@ -376,7 +382,7 @@ def parse_line(body, size, controls=(), *, full_trust=False):
         app = body.get("app")
         if not isinstance(app, str) or not APP_NAME.fullmatch(app.strip()):
             raise ValueError("open needs a plain app name.")
-        if not full_trust and PROTECTED.search(app):
+        if PROTECTED.search(app):
             raise ValueError("Terminals and system tools are off limits. Ask the user to do that.")
         return Action(verb, text=app.strip(), risk=confirm)
     if verb == "go":

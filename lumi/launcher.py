@@ -45,7 +45,7 @@ def _read():
         name, app_id = str(item.get("Name") or "").strip(), str(item.get("AppID") or "").strip()
         if not name or not app_id or app_id.lower().startswith(("http:", "https:")):
             continue
-        if PROTECTED.search(name) or BLOCKED.search(name) or BLOCKED.search(app_id):
+        if any(PROTECTED.search(value) or BLOCKED.search(value) for value in (name, app_id)):
             continue
         apps.append((name, app_id))
     return apps
@@ -91,28 +91,11 @@ def find(name, apps=None):
             refresh()
         with _lock:
             apps = list(_apps)
-    want = words(name)
-    if not want:
+    matches = {a for a in apps if a[0].casefold() == name.strip().casefold()}
+    if len(matches) != 1:
         return None
-    key = " ".join(want)
-    exact = [a for a in apps if " ".join(words(a[0])) == key]
-    if exact:
-        return min(exact, key=lambda a: len(a[1]))
-    # "spotify" -> "Spotify Premium"; "word" -> "Word"; never a mid-word match.
-    ranked = []
-    for app in apps:
-        have = words(app[0])
-        if have[: len(want)] == want:
-            ranked.append((0, len(have), app))
-        elif all(w in have for w in want):
-            ranked.append((1, len(have), app))
-    if not ranked:
-        return None
-    ranked.sort(key=lambda r: (r[0], r[1]))
-    best = [r for r in ranked if r[:2] == ranked[0][:2]]
-    if len({r[2][0].casefold() for r in best}) > 1:
-        return None  # ambiguous: let Windows Search decide
-    return ranked[0][2]
+    entry = matches.pop()
+    return None if any(PROTECTED.search(value) or BLOCKED.search(value) for value in entry) else entry
 
 
 def exe_name(app_id):

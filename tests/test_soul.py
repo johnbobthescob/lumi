@@ -34,8 +34,8 @@ def test_full_trust_still_requires_confirmation():
         pilot.parse_line({"do": "open", "app": "PowerShell"}, (1000, 600))
     assert pilot.review_reason(pilot.Action("click", risk="confirm"), "Send") != ""
 
-    act = pilot.parse_line({"do": "open", "app": "PowerShell"}, (1000, 600), full_trust=True)
-    assert act.verb == "open" and act.text == "PowerShell"
+    with pytest.raises(ValueError, match="off limits"):
+        pilot.parse_line({"do": "open", "app": "PowerShell"}, (1000, 600), full_trust=True)
     assert pilot.review_reason(pilot.Action("click", risk="confirm"), "Send", full_trust=True) != ""
     assert pilot.review_reason(pilot.Action("click"), "Windows Terminal", full_trust=True) == ""
     assert pilot.review_reason(pilot.Action("click"), "Pay now", full_trust=True) != ""
