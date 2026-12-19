@@ -11,7 +11,7 @@ from . import talk
 from .apps import normalize
 from .overlay import SHORTCUTS, Crop
 from .plan import GUIDE
-from .providers import CODEX
+from .providers import ANTIGRAVITY, CODEX
 from .shortcuts import ShiftCaps
 from .voice import DIRECT, TEXT, WINDOWS, WISPR, dictate
 from .widgets import Sheet, button
@@ -120,7 +120,7 @@ class Live:
             self.prepare_voice()
         # Overlap client startup with dictation. Never send audio during setup.
         if (
-            self.client == CODEX
+            self.client in (CODEX, ANTIGRAVITY)
             and self.model_id()
             and self.chat is None
         ):

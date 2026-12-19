@@ -4,7 +4,7 @@
 
 - **Windows 11 (64-bit)** (Windows 10 x64 may work, untested)
 - **Python 3.12 (64-bit)**
-- Signed-in **[Codex CLI](https://github.com/openai/codex)** or **[Claude Code](https://docs.claude.com/en/docs/claude-code)**
+- Signed-in **[Codex CLI](https://github.com/openai/codex)**, **[Claude Code](https://docs.claude.com/en/docs/claude-code)** or **[Antigravity CLI](https://antigravity.google/docs/cli/getting-started/)**
 - **Brave, Chrome, or Edge** (for Lumi's isolated browser mode)
 - *(Optional)* **[Rust](https://rustup.rs)** (`cargo`) to compile the native hook and screenshot accelerators
 
@@ -19,6 +19,10 @@ py -3.12 -m venv .venv
 ```
 
 On first launch, Lumi downloads the on-device speech models (streaming Fast Conformer + NVIDIA Parakeet TDT 110M, ~210 MB total, SHA-256 verified) and Supertonic TTS (~85 MB, SHA-256 verified) into `%LOCALAPPDATA%\Lumi\models\`.
+
+## Optional Helium check
+
+After `agy login`, run `.\.venv\Scripts\python.exe -m tests.check_helium` from the repository root. This uses two turns of Antigravity quota to check a generated image, streamed replies, and a follow-up at Medium effort. It never captures your screen or performs desktop actions.
 
 ## Build the portable Windows executable
 

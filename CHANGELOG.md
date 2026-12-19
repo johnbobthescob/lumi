@@ -10,6 +10,7 @@ All notable changes to Lumi (formerly Windfall) are documented here.
 - Guided first-run provider setup and automatic discovery of npm-installed Codex CLI binaries on Windows.
 
 ### Added
+- **Gemini Helium** through Google Antigravity CLI in Models and accounts, with separate browser conversations and on-device dictation.
 - **`SOUL.md` and `USER.md` personalization** loaded from gitignored `personal/` or `%APPDATA%\Lumi\`.
 - **Trust modes (`Standard` vs `Full`)** in Settings — safe defaults out of the box, with an opt-in low-friction mode that still requires explicit OK on payments and permanent-delete shortcuts.
 - **Fast browser `extract` and SSRF-safe batch `download`** to pull page text, links, or up to 25 public images/files straight into `Downloads\Lumi\` without pixel-clicking one by one.

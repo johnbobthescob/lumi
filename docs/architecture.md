@@ -1,6 +1,6 @@
 # Architecture & Internals
 
-Lumi sits between your voice (or text), your Windows browser/desktop, and your existing Codex CLI or Claude Code subscription.
+Lumi connects voice or text to your Windows browser and desktop through Codex CLI, Claude Code or Antigravity CLI.
 
 ## Execution flow
 
@@ -8,7 +8,7 @@ Lumi sits between your voice (or text), your Windows browser/desktop, and your e
 you speak (on-device Parakeet) ──► instant command check (0 ms, no AI)
                                           │
                                           ▼ (if AI needed)
-screenshot (1088 px) + UIA controls ──► Codex / Claude CLI (your existing plan)
+screenshot (1088 px) + UIA controls ──► Codex / Claude / Antigravity CLI
                                           │ streams one JSON action per line
                                           ▼
   ┌──────────────────────────────────────────────────────────────────────┐
@@ -26,7 +26,7 @@ The model streams newline-separated JSON objects. Each action executes as soon a
 |---|---|---|
 | Core loop & safety | `lumi/pilot.py` | Streaming JSON action protocol, token-efficient loop, safety & trust checks |
 | Parallel browser threads | `lumi/browser.py`, `lumi/ghost.py`, `lumi/lanes.py` | Isolated Brave/Chrome/Edge lanes (Blue & Orange) over CDP, `extract`, and parallel `download_urls` |
-| Model drivers | `lumi/codex.py`, `lumi/providers.py` | Ephemeral local `codex app-server` & Claude CLI drivers with 8-turn thread refresh and effort scaling |
+| Model drivers | `lumi/codex.py`, `lumi/antigravity.py`, `lumi/providers.py` | Codex app-server, Gemini Helium via Antigravity ACP, and Claude Code CLI |
 | Voice & speech | `lumi/listen.py`, `lumi/talk.py`, `lumi/wispr.py` | Two-pass on-device speech recognition (`sherpa-onnx` + NVIDIA Parakeet TDT 110M), Supertonic on-device TTS, optional Wispr Flow / Windows Speech / Codex direct audio |
 | Personalization & memory | `lumi/soul.py`, `lumi/memory.py`, `lumi/notes.py` | Gitignored `SOUL.md` / `USER.md` loader, daily notes & idle folding, per-app rules |
 | Coding handoffs & integrations | `lumi/build.py`, `lumi/agents.py`, `lumi/api.py`, `lumi/mcp.py`, `lumi/usage.py` | Project-scoped coding handoffs, live agent board, token-protected loopback API, stdio MCP server, plan-limit meter |

@@ -14,8 +14,10 @@ from .freefall.gate import encode_jpeg
 
 CODEX = "Codex"
 CLAUDE = "Claude Code"
+ANTIGRAVITY = "Antigravity"
+HELIUM = "gemini-helium"
 LOCAL = "Local only"
-CLIENTS = {CODEX: "codex", CLAUDE: "claude"}
+CLIENTS = {CODEX: "codex", CLAUDE: "claude", ANTIGRAVITY: "agy"}
 HIDDEN = sp.CREATE_NO_WINDOW
 
 
@@ -44,11 +46,12 @@ def executable(client):
     name = CLIENTS[client]
     path = shutil.which(name + ".exe")
     if not path:
-        extra = (
-            Path.home() / ".local/bin/claude.exe"
-            if client == CLAUDE
-            else (Path(os.environ["LOCALAPPDATA"]) / "Programs/OpenAI/Codex/bin/codex.exe")
-        )
+        local = Path(os.environ["LOCALAPPDATA"])
+        extra = {
+            CLAUDE: Path.home() / ".local/bin/claude.exe",
+            CODEX: local / "Programs/OpenAI/Codex/bin/codex.exe",
+            ANTIGRAVITY: local / "agy/bin/agy.exe",
+        }[client]
         if extra.is_file():
             path = str(extra)
     if not path and client == CODEX:
@@ -75,7 +78,11 @@ def account(client):
     if client == LOCAL:
         return "Offline"
     try:
-        args = ["login", "status"] if client == CODEX else ["auth", "status", "--json"]
+        args = {
+            CODEX: ["login", "status"],
+            CLAUDE: ["auth", "status", "--json"],
+            ANTIGRAVITY: ["login", "--status"],
+        }[client]
         p = sp.run(
             [executable(client), *args],
             capture_output=True,
@@ -86,6 +93,8 @@ def account(client):
         )
         if p.returncode:
             return "Sign in"
+        if client == ANTIGRAVITY:
+            return "Connected"
         if client == CODEX:
             return "ChatGPT" if b"chatgpt" in (p.stdout + p.stderr).lower() else "CLI account"
         info = json.loads(p.stdout)
@@ -101,7 +110,7 @@ def account(client):
 
 
 def login(client):
-    args = ["login"] if client == CODEX else ["auth", "login"]
+    args = ["auth", "login"] if client == CLAUDE else ["login"]
     return sp.Popen([executable(client), *args], creationflags=sp.CREATE_NEW_CONSOLE)
 
 
@@ -145,6 +154,14 @@ def communicate(args, data, cwd, stop, timeout=90):
 
 
 def ask(client, prompt, image, stop: Event, model=""):
+    if client == ANTIGRAVITY:
+        from .antigravity import Conversation
+
+        chat = Conversation(model or HELIUM)
+        try:
+            return chat.ask(prompt, image, stop)
+        finally:
+            chat.close()
     path = executable(client)
     with tempfile.TemporaryDirectory(prefix="lumi-") as folder:
         jpg = encode_jpeg(image, quality=88) if image is not None else None

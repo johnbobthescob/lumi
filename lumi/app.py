@@ -39,9 +39,11 @@ from .live import Live
 from .overlay import Border, Pill, preferences
 from .plan import BACKGROUND, DRIVE, GUIDE, LIMIT, LOCAL_HELP, local_request
 from .providers import (
+    ANTIGRAVITY,
     CLAUDE,
     CLIENTS,
     CODEX,
+    HELIUM,
     HIDDEN,
     LOCAL,
     Stopped,
@@ -604,12 +606,14 @@ class Window(Drive, Live, Extras, QWidget):
         for client, install, signin in [
             (CODEX, "npm i -g @openai/codex", "codex login"),
             (CLAUDE, "irm https://claude.ai/install.ps1 | iex", "claude auth login"),
+            (ANTIGRAVITY, "irm https://antigravity.google/cli/install.ps1 | iex", "agy login"),
         ]:
             card = frame()
             layout = box(card, True, 12)
             title = label("", "accent")
             layout.addWidget(title)
             commands = label("")
+            commands.setWordWrap(True)
             commands.setTextInteractionFlags(Qt.TextSelectableByMouse)
             layout.addWidget(commands)
             self.setup_rows[client] = (title, commands, install, signin)
@@ -635,19 +639,24 @@ class Window(Drive, Live, Extras, QWidget):
         labels = {"Install": "Not installed", "Sign in": "Signed out", "Check login": "Could not verify login"}
         for client, (title, commands, install, signin) in self.setup_rows.items():
             state = self.status[client]
-            title.setText(f"{client}  -  {labels[state]}")
+            name = "Antigravity (Gemini Helium)" if client == ANTIGRAVITY else client
+            title.setText(f"{name}  -  {labels[state]}")
             commands.setText(f"{install}\n{signin}" if state == "Install" else signin)
         self.check_again.setText("Check again")
         self.check_again.setEnabled(True)
         self.setup_sheet.adjustSize()
 
     def model_id(self):
+        if self.client == ANTIGRAVITY:
+            return HELIUM
         selected = self.settings.value("model/" + self.client, "")
         if self.client == CODEX and not selected:
             selected = next((slug for slug, _, _, default in self.catalog if default), "")
         return selected
 
     def model_label(self):
+        if self.client == ANTIGRAVITY:
+            return "Gemini Helium"
         selected = self.model_id()
         if self.client == CODEX:
             return next(
@@ -690,6 +699,11 @@ class Window(Drive, Live, Extras, QWidget):
             "Choose the official client to use on this device. Your account and usage limits stay with that provider."
         )
         account_rows = {}
+
+        def account_label(client, value):
+            name = "Antigravity (Helium)" if client == ANTIGRAVITY else client
+            return f" {name}    ·    {value}"
+
         for c in (*CLIENTS, LOCAL):
             line = box(None)
 
@@ -705,7 +719,7 @@ class Window(Drive, Live, Extras, QWidget):
                     QTimer.singleShot(0, self.connections)
 
             row = button(
-                f" {c}    ·    {self.status.get(c, 'Checking…')}",
+                account_label(c, self.status.get(c, "Checking…")),
                 select,
                 "check" if c == self.client else "cpu",
                 "row",
@@ -718,11 +732,11 @@ class Window(Drive, Live, Extras, QWidget):
                 def connect(name=c):
                     d.accept()
                     if self.status.get(name) == "Install":
-                        webbrowser.open(
-                            "https://developers.openai.com/codex/cli/"
-                            if name == CODEX
-                            else "https://code.claude.com/docs/en/setup"
-                        )
+                        webbrowser.open({
+                            CODEX: "https://developers.openai.com/codex/cli/",
+                            CLAUDE: "https://code.claude.com/docs/en/setup",
+                            ANTIGRAVITY: "https://antigravity.google/docs/cli/getting-started/",
+                        }[name])
                     else:
                         try:
                             child = login(name)
@@ -743,7 +757,7 @@ class Window(Drive, Live, Extras, QWidget):
         def update_accounts(status):
             for client, (row, login_button) in account_rows.items():
                 value = status.get(client, "Checking…")
-                row.setText(f" {client}    ·    {value}")
+                row.setText(account_label(client, value))
                 login_button.setText(
                     "Install"
                     if value == "Install"
@@ -813,6 +827,9 @@ class Window(Drive, Live, Extras, QWidget):
             enable_audio()
             d.body.addWidget(audio)
             d.finished.connect(lambda _: self.model_list.disconnect(fill))
+        elif self.client == ANTIGRAVITY:
+            d.info("Gemini Helium uses Low effort and steps up to Medium on harder tasks. "
+                   "Antigravity can save conversation history, including shared images.")
         elif self.client != LOCAL:
             d.info(f"{self.client} model override · optional, for this client only")
             model = QLineEdit(self.settings.value("model/" + self.client, ""))
@@ -994,6 +1011,8 @@ class Window(Drive, Live, Extras, QWidget):
         d.info(
             "This conversation keeps prior turns for follow-ups. Permission lasts for this window and provider until you end this session. End the session to clear the conversation."
         )
+        if self.client == ANTIGRAVITY:
+            d.info("Antigravity may keep its own history, including shared images, after the Lumi session ends.")
         d.body.addWidget(button("Allow this session", d.accept, "", "primary"))
         d.body.addWidget(button("Cancel", d.reject))
         if d.exec():
@@ -1066,7 +1085,7 @@ class Window(Drive, Live, Extras, QWidget):
         s.audio = audio
         if local or shared:
             s.region = self.region
-        if not local and self.client == CODEX:
+        if not local and self.client in (CODEX, ANTIGRAVITY):
             if (
                 self.chat is None
                 or self.chat.closed.is_set()

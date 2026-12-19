@@ -24,7 +24,7 @@
 - **Two parallel threads (Blue & Orange).** Run two browser tasks side by side in separate tabs, or pull page text, links, and up to 25 images in one step instead of clicking one by one.
 - **Hands coding jobs to Codex or Claude Code.** Ask Lumi to build an app, tool, or game and it delegates to your coding CLI in `%USERPROFILE%\Lumi Projects\<project>`, tracks sessions on a live board, and previews finished web builds in its own browser.
 - **On-device voice, both ways.** Streaming speech recognition (NVIDIA Parakeet TDT 110M via `sherpa-onnx`) runs locally in ~0.1–0.2 s, and spoken replies (Supertonic) run locally too. With the default voice input, your audio never leaves your PC.
-- **No API keys.** Reuses your existing signed-in Codex CLI or Claude Code subscription.
+- **No API keys required.** Use your signed-in Codex CLI, Claude Code, or Google Antigravity CLI with Gemini Helium.
 
 <p align="center">
   <img src="docs/threads.png" alt="How Lumi weaves threads: You speak to Lumi, which routes work to Blue and Orange browser threads and to Codex or Claude Code" width="88%">
@@ -34,7 +34,7 @@
 
 ## Install
 
-**Requirements:** Windows 10/11 x64, and a signed-in [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://code.claude.com/docs/en/quickstart). Browser mode also needs Brave, Chrome, or Edge.
+**Requirements:** Windows 10/11 x64 and a signed-in [Codex CLI](https://github.com/openai/codex), [Claude Code](https://code.claude.com/docs/en/quickstart), or [Antigravity CLI](https://antigravity.google/docs/cli/getting-started/). Browser mode also needs Brave, Chrome, or Edge.
 
 Run this in PowerShell. It installs Lumi for your account (no admin), checks the download against the release's SHA-256 checksum, and adds Lumi to the Start menu:
 
@@ -61,19 +61,25 @@ Press **Shift + Caps Lock** (configurable in Settings), talk, and pause — or t
 
 Say *"stop"*, double-tap **Escape**, or press **Shift + Caps Lock** again to stop immediately at any time.
 
+## Use Gemini Helium
+
+1. Install the [Google Antigravity CLI](https://antigravity.google/docs/cli/getting-started/) and run `agy login` in PowerShell. Complete Google sign-in.
+2. Open **Models and accounts** in Lumi, refresh accounts and choose **Antigravity (Helium)**. This keeps Codex and Claude available for coding jobs.
+3. Use on-device voice or type a request. Helium starts at Low effort. For longer tasks or failed actions, Lumi requests Medium. Check `agy models` for model access and `agy usage` for plan limits.
+
 ## Safety & privacy
 
 - **Browser-isolated by default.** In **Its own browser** mode, Lumi only touches its own separate browser profile (`%LOCALAPPDATA%\Lumi\browser`). If you switch to **Settings → Work in → Whole screen**, Lumi controls your real mouse and keyboard (and pauses whenever you touch them).
 - **You approve what matters.** Builds, batch downloads, saved settings, reminders and suggested notes wait for you to choose **Go ahead**. Nothing risky is approved on a timer, and a web page can't approve anything for you.
 - **Safe defaults (`Standard` trust).** Blocks terminals, PowerShell, Registry Editor, Task Manager, and credential prompts; never types into password fields; pauses before risky actions. Payments and permanent-delete shortcuts always wait for your explicit OK — even if you opt into **Full** trust mode in Settings.
-- **What leaves your PC.** With the default on-device voice input, audio never leaves your PC. Screenshots (scaled to 1088 px), UI labels, and your request go only to the Codex or Claude Code CLI you signed into. Local logs (`%LOCALAPPDATA%\Lumi\lumi.log`) keep action metadata only: no screenshots, audio, typed text, or URL query strings.
+- **What leaves your PC.** With the default on-device voice input, audio stays on your PC. Lumi sends your request, UI labels and permitted screenshots (scaled to 1088 px) to the selected provider. Antigravity can retain conversations and shared images in its own history after a Lumi session ends. Lumi’s local log (`%LOCALAPPDATA%\Lumi\lumi.log`) records action metadata only.
 - **SSRF-safe downloads & loopback-only bridge.** Batch downloads allow public `http://` and `https://` URLs only and save strictly under `Downloads\Lumi\`. The local bridge binds to `127.0.0.1` with a token that changes every launch, and only your Windows account can read Lumi's data folders.
 
 See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## FAQ & limitations
 
-- **Do I need an API key?** No. Lumi uses the official Codex CLI or Claude Code login you already have, counting against your existing plan limits.
+- **Do I need an API key?** No. Lumi uses your selected CLI login and its plan limits.
 - **Does it work on macOS or Linux?** No — Lumi is Windows-only (built on Windows UI Automation and Win32 hooks). For macOS, see [Freefall](https://github.com/walidboulanouar/freefall).
 - **What languages does on-device voice support?** English only right now (Parakeet TDT 110M). You can also type in the pill or switch voice input to Wispr Flow, Windows Speech, or Codex direct audio in Settings.
 - **Can I run two threads in Whole screen mode?** No — parallel Blue and Orange threads require **Its own browser** mode. Whole screen mode runs one agent at a time.

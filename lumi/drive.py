@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QTimer
 
 from . import desktop as win
 from . import memory, screens, talk
+from .antigravity import Conversation as HeliumConversation
 from .browser import BrowserDesk
 from .catalog import FAST_FREE
 from .codex import Conversation
@@ -20,7 +21,7 @@ from .log import log
 from .overlay import GREEN
 from .pilot import PROTOCOL, Task
 from .plan import DRIVE
-from .providers import CODEX, LOCAL, Stopped, check
+from .providers import ANTIGRAVITY, CODEX, LOCAL, Stopped, check
 from .voice import DIRECT, LIVE, WINDOWS, dictate
 from .widgets import Sheet, button, label, preview
 from .wispr import API, FLOW, PAUSE, FlowTurn, apply_pause, stream
@@ -59,6 +60,8 @@ class Drive:
         self.chats[PRIMARY] = chat
 
     def make_chat(self, model, desktop=None):
+        if self.client == ANTIGRAVITY:
+            return HeliumConversation(model)
         desktop = self.desktop_mode() if desktop is None else desktop
         speed = str(self.settings.value("speed", "Auto"))
         fast = speed.startswith("Fast") or (speed == "Auto" and model in FAST_FREE)
@@ -80,6 +83,8 @@ class Drive:
         d.info(
             f"While a task runs, {self.model_label()} sees screenshots and window or tab titles from {workspace}."
         )
+        if self.client == ANTIGRAVITY:
+            d.info("Antigravity may keep its own history, including shared images, after the Lumi session ends.")
         d.info(
             "In its own browser, Lumi works in a separate window. In Whole screen mode, Lumi controls your mouse and keyboard and pauses when you use them."
         )
@@ -229,7 +234,7 @@ class Drive:
                 return
         if task.origin == "bridge":
             pass  # one-shot provider, separate from the user’s chats
-        elif self.client == CODEX:
+        elif self.client in (CODEX, ANTIGRAVITY):
             chat = self.chats.get(name)
             if chat is None or chat.model != task.model or chat.closed.is_set():
                 if chat:
